@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Privacy · Simon's Subway</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; background: #f3eee3; color: #1d1d1b; font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+    main { max-width: 42rem; margin: 0 auto; padding: max(2rem, env(safe-area-inset-top)) 1.25rem 4rem; }
+    h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 .25rem; }
+    h2 { font-size: 1.15rem; margin: 2rem 0 .4rem; }
+    p, li { margin: .4rem 0; }
+    ul { padding-left: 1.25rem; }
+    .meta { color: #5d5a52; margin-bottom: 1.5rem; }
+    a { color: #0039a6; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #161614; color: #ecebe6; }
+      .meta { color: #a9a69d; }
+      a { color: #7fa8ff; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Privacy</h1>
+  <p class="meta">Simon's Subway, on the web and in the iPhone and Android apps. Effective 2 December 2026.</p>
+
+  <p>Simon's Subway is a live 3D map of the New York City subway. It has no accounts, no ads, no analytics and no tracking across apps or websites, and it never asks for your location.</p>
+
+  <h2>Live train data</h2>
+  <p>The map loads train positions, service alerts and elevator outages from the MTA's public feeds, through this site's own relay at simonsoliloquy.com. As with any website, the relay receives your device's IP address with each request. It uses the address only to limit how often one device can ask, and keeps no record of who asked for what. Nothing about you is sent to the MTA.</p>
+
+  <h2>Tracking your ride (optional)</h2>
+  <p>If you tap "I'm on this train", the app stores a record of that ride so it can follow your train and so a share link to it works. The record holds:</p>
+  <ul>
+    <li>a random ride ID (the share link) and the MTA's ID for the train trip;</li>
+    <li>the line, direction, the station the train was at when you started, and the stop you chose to get off at, if any;</li>
+    <li>when the ride started and ended, and how it ended (for example, you tapped "I got off");</li>
+    <li>a one-way hash of your IP address, used only to limit how many rides one address can start in an hour.</li>
+  </ul>
+  <p>The record is not tied to your name, an account, your contacts or any device identifier. Anyone you give the share link to can see that ride, during it and after. Rides are kept so that shared links keep working; to have one deleted, send us its link.</p>
+
+  <h2>On your phone</h2>
+  <p>Your current ride and a secret that lets your phone change or end it are saved in the app's own storage on your device. Deleting the app deletes them. If you allow notifications, arrival alerts are made on your device.</p>
+
+  <h2>Who handles the data</h2>
+  <p>The site, the feed relay and the ride records run on Cloudflare, which processes requests on our behalf. We do not sell or share data with anyone else, and we do not use it for advertising.</p>
+
+  <h2>Children</h2>
+  <p>The app is not directed at children under 13 and does not knowingly collect information from them.</p>
+
+  <h2>Changes and contact</h2>
+  <p>If this policy changes, the new version will be posted here with a new date. Questions or deletion requests: <a href="https://github.com/SimonSoliloquy/simons-subway/issues">open an issue on GitHub</a>.</p>
+
+  <p class="meta">Simon's Subway is an independent app and is not affiliated with or endorsed by the Metropolitan Transportation Authority. Train data courtesy of the MTA.</p>
+</main>
+</body>
+</html>

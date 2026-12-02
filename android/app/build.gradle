@@ -16,8 +16,24 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Release signing: the Play upload key lives outside the repo, in ~/.simons-subway-release/
+    // (keystore.properties beside upload.jks). Without it, release builds come out unsigned.
+    def releaseProps = new Properties()
+    def releasePropsFile = new File(System.getProperty('user.home'), '.simons-subway-release/keystore.properties')
+    if (releasePropsFile.exists()) releasePropsFile.withInputStream { releaseProps.load(it) }
+    signingConfigs {
+        if (releasePropsFile.exists()) {
+            release {
+                storeFile file(releaseProps['storeFile'])
+                storePassword releaseProps['storePassword']
+                keyAlias releaseProps['keyAlias']
+                keyPassword releaseProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releasePropsFile.exists()) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

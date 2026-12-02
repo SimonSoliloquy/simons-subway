@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+  <!-- Google Play feature graphic, 1024 x 500, drawn from assets/icon.svg -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2030"/><stop offset="1" stop-color="#0c0e14"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffd54a" stop-opacity=".95"/><stop offset=".45" stop-color="#f2b705" stop-opacity=".45"/><stop offset="1" stop-color="#f2b705" stop-opacity="0"/></radialGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f6f8"/><stop offset=".5" stop-color="#c9ced6"/><stop offset="1" stop-color="#9aa1ab"/></linearGradient>
+  </defs>
+  <rect width="1024" height="500" fill="url(#bg)"/>
+  <g fill="none" stroke-linecap="round" stroke-width="30">
+    <path d="M500 470 C 640 430, 690 330, 780 300 S 930 230, 1060 140" stroke="#2f6fd6"/>
+    <path d="M660 -20 C 680 140, 740 230, 800 290 S 900 440, 920 520" stroke="#f07c22"/>
+    <path d="M520 190 C 640 210, 720 330, 820 350 S 960 345, 1060 380" stroke="#3aa655"/>
+    <path d="M560 -20 C 600 90, 590 200, 640 260 S 700 420, 690 520" stroke="#fccc0a" stroke-width="22"/>
+  </g>
+  <g stroke="#0c0e14" stroke-width="6" fill="#fff">
+    <circle cx="783" cy="298" r="15"/><circle cx="843" cy="352" r="15"/><circle cx="687" cy="315" r="15"/><circle cx="640" cy="258" r="15"/><circle cx="955" cy="213" r="15"/>
+  </g>
+  <circle cx="880" cy="250" r="110" fill="url(#glow)"/>
+  <g transform="translate(880 250) rotate(-24.2) scale(0.6)">
+    <rect x="-92" y="-38" width="184" height="76" rx="22" fill="url(#silver)" stroke="#0c0e14" stroke-width="10"/>
+    <rect x="-62" y="-17" width="40" height="30" rx="6" fill="#0c0e14"/>
+    <rect x="-8" y="-17" width="40" height="30" rx="6" fill="#0c0e14"/>
+    <path d="M58 -17 h16 a8 8 0 0 1 8 8 v14 a8 8 0 0 1 -8 8 h-16 z" fill="#0c0e14"/>
+  </g>
+  <g font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#fff">
+    <text x="64" y="232" font-size="64" font-weight="700">Simon's Subway</text>
+    <text x="64" y="292" font-size="30" fill="#c9ced6">Every NYC subway train,</text>
+    <text x="64" y="332" font-size="30" fill="#c9ced6">live on a 3D map</text>
+  </g>
+</svg>

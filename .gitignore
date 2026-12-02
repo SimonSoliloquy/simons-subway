@@ -16,3 +16,6 @@ worker/.wrangler/
 * [2-9].*
 * [2-9]
 .cf/
+
+# store uploads (built files)
+release/
