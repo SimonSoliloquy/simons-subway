@@ -7,7 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		06FB4BBAF2CB8C9A6C560E6D /* SubwayNativePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C9991E9F4D497B6BB7D7C6 /* SubwayNativePlugin.swift */; };
+		0A769398BD4BDC291EAFC677 /* SubwayIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FC43764E0C8097F0648DC5F /* SubwayIntents.swift */; };
+		16CA6BA1BCDDA7FEB9C2DC0D /* RideLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5CF9BC5BF4D20E3ED7E3CD0 /* RideLiveActivity.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
+		3A3E215E0198FDCBD6E482D7 /* StationWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BCA7D53894B4BCE7336B0F2 /* StationWidget.swift */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
@@ -15,11 +19,48 @@
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		718EEDD8DFFBE32B6CAD4B31 /* SubwayWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E6C90024879D042812355F /* SubwayWidgetsBundle.swift */; };
+		7F24CC5966E20AB6F2E5EB19 /* SubwayShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06708DA5BA55AE8AA31D5E21 /* SubwayShared.swift */; };
+		7FBF6384B31B2C25B7F9D745 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9946ABF3873B42F37B7612E7 /* Foundation.framework */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		E7BFEA0E24711A5A6BC14D0B /* SubwayShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06708DA5BA55AE8AA31D5E21 /* SubwayShared.swift */; };
+		EAF2F41ABB84EC5377868BE3 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F013E1DBD0ED6A5B259972 /* MainViewController.swift */; };
+		F8F4F914E14ACE3691B477E3 /* SubwayWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3E92510482318E3EDB046394 /* SubwayWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		00023C5A26BC0A1D5E11C296 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5BFC0A44D069CE06A75BA0B7;
+			remoteInfo = SubwayWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D3F54CC1A34B70219C191FCC /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F8F4F914E14ACE3691B477E3 /* SubwayWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		02E6C90024879D042812355F /* SubwayWidgetsBundle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SubwayWidgetsBundle.swift; sourceTree = "<group>"; };
+		06708DA5BA55AE8AA31D5E21 /* SubwayShared.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SubwayShared.swift; sourceTree = "<group>"; };
+		0BCA7D53894B4BCE7336B0F2 /* StationWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StationWidget.swift; sourceTree = "<group>"; };
+		20F013E1DBD0ED6A5B259972 /* MainViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
+		2FC43764E0C8097F0648DC5F /* SubwayIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SubwayIntents.swift; sourceTree = "<group>"; };
+		3E92510482318E3EDB046394 /* SubwayWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SubwayWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4B370EEADAD9EEDC1E6EE685 /* SubwayWidgets.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = SubwayWidgets.entitlements; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -28,8 +69,13 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		593A53A1DF89B6EF6AF6AD30 /* App.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		91E07B5907DD09D608F670A9 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		9946ABF3873B42F37B7612E7 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		B7C9991E9F4D497B6BB7D7C6 /* SubwayNativePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SubwayNativePlugin.swift; sourceTree = "<group>"; };
+		F5CF9BC5BF4D20E3ED7E3CD0 /* RideLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RideLiveActivity.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -41,15 +87,56 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7F76BE5D0D7547D7C7028FB4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7FBF6384B31B2C25B7F9D745 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0BC55C6083740CDB2B9ABD87 /* SubwayWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				02E6C90024879D042812355F /* SubwayWidgetsBundle.swift */,
+				0BCA7D53894B4BCE7336B0F2 /* StationWidget.swift */,
+				F5CF9BC5BF4D20E3ED7E3CD0 /* RideLiveActivity.swift */,
+				91E07B5907DD09D608F670A9 /* Info.plist */,
+				4B370EEADAD9EEDC1E6EE685 /* SubwayWidgets.entitlements */,
+			);
+			name = SubwayWidgets;
+			path = SubwayWidgets;
+			sourceTree = "<group>";
+		};
+		150B7728924757FF767E7295 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				77F4C08DB96721D6D15AFCCF /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		32E4A342E5E716F2F70244CE /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				06708DA5BA55AE8AA31D5E21 /* SubwayShared.swift */,
+			);
+			name = Shared;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 		504EC2FB1FED79650016851F = {
 			isa = PBXGroup;
 			children = (
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				504EC3051FED79650016851F /* Products */,
+				32E4A342E5E716F2F70244CE /* Shared */,
+				0BC55C6083740CDB2B9ABD87 /* SubwayWidgets */,
+				150B7728924757FF767E7295 /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -57,6 +144,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				3E92510482318E3EDB046394 /* SubwayWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -73,8 +161,20 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
+				B7C9991E9F4D497B6BB7D7C6 /* SubwayNativePlugin.swift */,
+				20F013E1DBD0ED6A5B259972 /* MainViewController.swift */,
+				2FC43764E0C8097F0648DC5F /* SubwayIntents.swift */,
+				593A53A1DF89B6EF6AF6AD30 /* App.entitlements */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		77F4C08DB96721D6D15AFCCF /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				9946ABF3873B42F37B7612E7 /* Foundation.framework */,
+			);
+			name = iOS;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -87,10 +187,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				D3F54CC1A34B70219C191FCC /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				0198CE118D42333463645599 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -99,6 +201,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		5BFC0A44D069CE06A75BA0B7 /* SubwayWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 206BC79371ACA1B6E4F00E74 /* Build configuration list for PBXNativeTarget "SubwayWidgets" */;
+			buildPhases = (
+				E28F826746CF20FF9B5F0CDD /* Sources */,
+				7F76BE5D0D7547D7C7028FB4 /* Frameworks */,
+				14CEFBE00F7DFF380F993810 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SubwayWidgets;
+			productName = SubwayWidgets;
+			productReference = 3E92510482318E3EDB046394 /* SubwayWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -133,11 +252,19 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				5BFC0A44D069CE06A75BA0B7 /* SubwayWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		14CEFBE00F7DFF380F993810 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3021FED79650016851F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -160,10 +287,34 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				06FB4BBAF2CB8C9A6C560E6D /* SubwayNativePlugin.swift in Sources */,
+				EAF2F41ABB84EC5377868BE3 /* MainViewController.swift in Sources */,
+				0A769398BD4BDC291EAFC677 /* SubwayIntents.swift in Sources */,
+				7F24CC5966E20AB6F2E5EB19 /* SubwayShared.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E28F826746CF20FF9B5F0CDD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E7BFEA0E24711A5A6BC14D0B /* SubwayShared.swift in Sources */,
+				718EEDD8DFFBE32B6CAD4B31 /* SubwayWidgetsBundle.swift in Sources */,
+				3A3E215E0198FDCBD6E482D7 /* StationWidget.swift in Sources */,
+				16CA6BA1BCDDA7FEB9C2DC0D /* RideLiveActivity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0198CE118D42333463645599 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = SubwayWidgets;
+			target = 5BFC0A44D069CE06A75BA0B7 /* SubwayWidgets */;
+			targetProxy = 00023C5A26BC0A1D5E11C296 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC30B1FED79650016851F /* Main.storyboard */ = {
@@ -185,6 +336,34 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		225255AFCFF147DE71F8D867 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = SubwayWidgets/SubwayWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 8C59F8T89J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SubwayWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.simonsoliloquy.subway.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		504EC3141FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
@@ -299,9 +478,10 @@
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 8C59F8T89J;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 8C59F8T89J;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -322,9 +502,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 8C59F8T89J;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 8C59F8T89J;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -340,9 +521,47 @@
 			};
 			name = Release;
 		};
+		C5E7A9C58D7F8B327E0AA125 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = SubwayWidgets/SubwayWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 8C59F8T89J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SubwayWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.simonsoliloquy.subway.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		206BC79371ACA1B6E4F00E74 /* Build configuration list for PBXNativeTarget "SubwayWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C5E7A9C58D7F8B327E0AA125 /* Release */,
+				225255AFCFF147DE71F8D867 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		504EC2FF1FED79650016851F /* Build configuration list for PBXProject "App" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

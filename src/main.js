@@ -6,6 +6,7 @@ import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_M
 import { TrainRenderer, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
 import { initProtos, fetchTrips, fetchAlerts, fetchOutages, routeStatus, TRIP_FEEDS } from './realtime.js';
+import * as native from './native.js';
 
 const TRIP_REFRESH_MS = 15_000;
 const ALERT_REFRESH_MS = 30_000;
@@ -1294,6 +1295,7 @@ function renderDetails() {
     const dirBlock = (d) => `<div class="dir">${DIR_LABEL[d]}</div><table>${arr[d].slice(0, 8).map((x) => arrivalRow(x, now)).join('') || '<tr><td class="muted">No trains in the next 45 min</td></tr>'}</table>`;
     el.innerHTML = `
       <div class="head"><div><h3>${esc(st.name)} ${isa(st.ada)}</h3><div class="sub">${routeBullets(st)}</div></div><button class="close" aria-label="Close">×</button></div>
+      ${WIDGETS ? `<div class="acts"><button class="act ghost" id="widget-station">${widgetStation && complexOf(widgetStation) === st ? '★ On your widget' : '☆ Show on widget'}</button></div>` : ''}
       ${dirBlock('N')}${dirBlock('S')}
       <div class="sub" style="margin-top:6px">Live from MTA feeds${state.newest ? ' · ' + freshText() : ''}${isStale() ? ' · <span class="stale">may not be real time</span>' : ''}</div>
       ${accessibilityHtml(st)}
@@ -1365,6 +1367,7 @@ function positionBoard() {
 function onPanelClick(e) {
   if (e.target.closest('.close')) { select(null); return; }
   if (e.target.id === 'follow') { state.follow = !state.follow; renderDetails(); return; }
+  if (e.target.id === 'widget-station' && state.selected?.kind === 'station') { setWidgetStation(state.selected.id); return; }
   if (e.target.id === 'ride-start' && state.selected?.kind === 'train') { startRide(state.selected.id); return; }
   if (e.target.id === 'ride-send' && state.selected?.kind === 'train') { shareTrain(e.target, state.selected.id); return; }
   const tr = e.target.closest('[data-trip]');
@@ -1435,9 +1438,8 @@ function saveRide() {
     else localStorage.removeItem(RIDE_KEY);
   } catch { /* storage blocked: the ride lasts for this page only */ }
 }
-function loadRide() {
+function loadRide(q = new URLSearchParams(location.search)) {
   if (!RIDES_ON) return;
-  const q = new URLSearchParams(location.search);
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(RIDE_KEY) || 'null'); } catch { /* none */ }
   if (saved && Date.now() / 1000 - saved.started > RIDE_TTL) saved = null;
@@ -1481,6 +1483,7 @@ async function startRide(tripId) {
   if (!t) return;
   const old = state.ride;
   if (old?.id && old.secret && !old.ended) ridesApi(`/${old.id}/end`, { reason: 'replaced', secret: old.secret }).catch(() => {});
+  native.haptic('success');
   const r = state.ride = { trip: tripId, route: t.route, dir: t.dir, terminal: t.stus.at(-1)?.parent || '', start: prevStop(t) || t.stus[0]?.parent || '', dest: '', shared: false, started: Date.now() / 1000 };
   saveRide();
   menuEl.open = true;
@@ -1498,6 +1501,8 @@ function endRide(reason, station = '') {
   const r = state.ride;
   if (!r || r.ended) return;
   r.ended = { reason, station, at: Date.now() / 1000 };
+  native.cancelArrival();
+  native.endLiveRide((END_TEXT[reason] || END_TEXT.stopped)(station ? stName(station) : ''));
   saveRide();
   renderRide();
   if (r.id && (r.secret || !['got_off', 'stopped'].includes(reason))) {
@@ -1508,6 +1513,7 @@ function clearRide() {
   const r = state.ride;
   if (r && !r.ended && !r.shared) endRide('stopped');
   state.ride = null;
+  native.endLiveRide();
   saveRide();
   if (/[?&](ride|trip)=/.test(location.search)) history.replaceState(null, '', location.pathname);
   renderRide();
@@ -1688,6 +1694,7 @@ function updateRide() {
   // opened from a link or a reload: fly to the train once it is on the map, and follow it
   if (r.pendingFly && trainView.has(r.trip)) { r.pendingFly = false; select({ kind: 'train', id: r.trip }, { fly: true }); }
   const st = rideStatus(r);
+  syncNativeRide(r, st);
   const box = rideEl.querySelector('#ride-status');
   if (box) { box.innerHTML = st.html; box.className = st.phase; }
   const al = rideEl.querySelector('#ride-alerts');
@@ -1706,15 +1713,41 @@ function updateRide() {
     endRide('left_feed');
   }
 }
+/** The app's own alerts and "My train" (Live Activity on iPhone, ongoing notification on Android). */
+function syncNativeRide(r, st) {
+  if (!native.NATIVE || r.shared || r.ended) return;
+  const t = state.trips.get(r.trip);
+  if (!t) return;
+  const route = r.route ? `${r.route} train` : 'Train';
+  if (r.dest) {
+    native.scheduleArrival(native.arrivalPlan(t.stus, idsOf(r.dest), Date.now() / 1000), {
+      near: { title: `Next stop: ${stName(r.dest)}`, body: `${route} · get ready to get off` },
+      arrive: { title: `Arriving at ${stName(r.dest)}`, body: `${route} is pulling into ${stName(r.dest)}.` },
+    });
+  } else native.cancelArrival();
+  const ids = r.dest ? idsOf(r.dest) : null;
+  const i = ids ? t.stus.findIndex((s) => ids.has(s.parent)) : t.stus.length - 1;
+  const to = i >= 0 ? t.stus[i] : null, next = t.stus[0];
+  native.showLiveRide({
+    route: t.route, color: net.routes[t.route]?.color || '#333333', textColor: net.routes[t.route]?.text || '#ffffff',
+    headsign: destName(t), destName: to ? stName(to.parent) : '', toLast: !r.dest,
+    nextStop: next ? stName(next.parent) : '', arrival: to ? to.arr : 0, stopsLeft: i >= 0 ? i + 1 : 0,
+    // the card must stay true while the app is asleep and cannot update it: name the stop, not "next stop"
+    status: st.phase === 'near' ? `Next stop: ${stName(r.dest)}` : r.dest ? `Get off at ${stName(r.dest)}` : to ? `Riding to ${stName(to.parent)}` : 'On the way',
+  });
+}
 function alertsHtml(r) {
   if (!r.dest) return r.shared ? '' : 'Choose your stop to get an alert as the train arrives.';
+  if (native.NATIVE) return nativeAlertsOk ? 'Your phone will alert you at the stop before and on arrival, even with the app closed.' : '<button class="link" id="ride-allow">Turn on arrival notifications</button>';
   if (!('Notification' in window)) return 'Arrival alerts show on this page while it is open. (On iPhone, add the site to your Home Screen for system alerts.)';
   if (Notification.permission === 'granted') return 'Alerts at the stop before and on arrival, while this page is open.';
   if (Notification.permission === 'denied') return 'Notifications are blocked for this site, so alerts show on this page only.';
   return '<button class="link" id="ride-allow">Turn on arrival notifications</button>';
 }
 
+let nativeAlertsOk = false;
 async function enableAlerts() {
+  if (native.NATIVE) { nativeAlertsOk = await native.askNotifications(); updateRide(); return; }
   if (!('Notification' in window)) return;
   try {
     if (Notification.permission === 'default') await Notification.requestPermission();
@@ -1724,7 +1757,8 @@ async function enableAlerts() {
 }
 async function notify(title, body) {
   toast(`<b>${esc(title)}</b><br>${esc(body)}`);
-  try { navigator.vibrate?.([200, 100, 200]); } catch { /* no vibration */ }
+  native.haptic('success');
+  if (native.NATIVE) return; // the app schedules its own alerts on the phone (syncNativeRide)
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
     // Android Chrome only shows notifications through a service worker
@@ -1758,6 +1792,8 @@ function shareTrain(btn, tripId) {
   return shareLink(btn, `Track this ${t.route} train live (to ${destName(t)}).`, rideUrl({ trip: tripId, route: t.route }));
 }
 async function shareLink(btn, text, url) {
+  native.haptic();
+  if (await native.nativeShare({ title: "Simon's Subway", text, url })) return;
   if (navigator.share) {
     try { await navigator.share({ title: "Simon's Subway", text, url }); return; } catch (err) { if (err.name === 'AbortError') return; }
   }
@@ -1911,6 +1947,66 @@ resultsEl.addEventListener('click', (e) => {
   select({ kind: 'station', id: b.dataset.station }, { fly: true });
   closeFinder();
 });
+
+// ---------- nearest station (location stays on the phone: it is never sent anywhere) ----------
+const nearestBtn = $('#nearest');
+async function findNearest() {
+  const label = nearestBtn.textContent;
+  nearestBtn.textContent = 'Finding you…';
+  nearestBtn.disabled = true;
+  try {
+    const pos = await native.currentPosition();
+    const all = [...net.stations.values()].map((st) => ({ id: st.id, x: st.gx, z: st.gz }));
+    const [near] = native.nearestStations(pos, net.origin, all, 1);
+    if (!near || near.km > 3) { toast('No subway station within 3 km of you.'); return; }
+    native.haptic();
+    if (narrow()) menuEl.open = false;
+    closeFinder();
+    select({ kind: 'station', id: near.id }, { fly: true });
+  } catch (err) {
+    toast(esc(err.message || 'Could not find your location.'));
+  } finally {
+    nearestBtn.textContent = label;
+    nearestBtn.disabled = false;
+  }
+}
+nearestBtn.addEventListener('click', findNearest);
+
+// ---------- the iPhone station widget: the saved station's next trains ----------
+const WIDGET_KEY = 'simons-subway-widget-station';
+let widgetStation = '';
+try { widgetStation = localStorage.getItem(WIDGET_KEY) || ''; } catch { /* none */ }
+const WIDGETS = native.PLATFORM === 'ios';
+function setWidgetStation(id) {
+  widgetStation = widgetStation === id ? '' : id;
+  try { localStorage.setItem(WIDGET_KEY, widgetStation); } catch { /* none */ }
+  native.haptic();
+  updateWidget();
+  renderDetails();
+}
+/** Leave the saved station's next arrivals where the widget reads them (it counts them down). */
+function updateWidget() {
+  if (!WIDGETS) return;
+  const st = widgetStation && complexOf(widgetStation);
+  if (!st) { native.saveWidgetStation(null); return; }
+  const now = Date.now() / 1000, arr = stationArrivals(widgetStation, now, 60 * 60);
+  const pick = (d) => arr[d].slice(0, 6).map(({ t, s }) => ({ route: t.route, color: net.routes[t.route]?.color || '#333333', textColor: net.routes[t.route]?.text || '#ffffff', headsign: destName(t), dir: d, arr: Math.round(s.arr) }));
+  native.saveWidgetStation({ id: widgetStation, name: st.name, updated: Math.round(now), arrivals: [...pick('N'), ...pick('S')] });
+}
+
+// ---------- links that open the app: ride links, notifications, the widget, Siri ----------
+function openLink(url) {
+  const link = native.parseAppLink(url);
+  if (!link) return;
+  if (link.kind === 'ride' || link.kind === 'trip') { loadRide(link.q); return; }
+  if (link.kind === 'station' && net.stations.has(link.id)) {
+    if (narrow()) menuEl.open = false;
+    select({ kind: 'station', id: link.id }, { fly: true });
+  } else if (link.kind === 'myride' && state.ride?.trip && !state.ride.ended) {
+    if (narrow()) menuEl.open = false;
+    select({ kind: 'train', id: state.ride.trip }, { fly: true });
+  } else if (link.kind === 'nearest') findNearest();
+}
 
 // ---------- picking (screen space, forgiving at any zoom) ----------
 const tooltip = $('#tooltip');
@@ -2127,6 +2223,7 @@ async function refreshTrips() {
     updatePath();
     renderRide();
     syncRide();
+    updateWidget();
   } catch (err) {
     console.error(err);
     setStatus('Realtime feeds unavailable: ' + err.message, 'error');
@@ -2251,6 +2348,10 @@ async function start() {
   setNight(state.night);
   setAda(state.ada);
   loadRide();
+  // a ride that ended while the app was closed may still have its lock-screen card up
+  if (!state.ride || state.ride.ended || state.ride.shared) native.endLiveRide();
+  nativeAlertsOk = await native.notificationsAllowed();
+  native.onAppLink(openLink);
   // open on the whole network as the printed map: overhead, flat, rotated like the MTA map
   computeHome();
   controls.target.copy(HOME.target);
@@ -2264,6 +2365,8 @@ async function start() {
       step(dt = 0.05) { updateFlight(); updateZoom(); updateTrains(dt); updateGlows(dt); updateRideGlow(dt); tuneDamping(); controls.update(); updateLabels(); updateMarker(); renderBoard(); positionBoard(); renderer.render(scene, camera); },
     };
   }
+  const stationParam = new URLSearchParams(location.search).get('station');
+  if (stationParam && net.stations.has(stationParam)) select({ kind: 'station', id: stationParam }, { fly: true });
   frame();
   setInterval(tick, 1000);
   setStatus('Connecting to MTA feeds…');
