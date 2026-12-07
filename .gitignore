@@ -19,3 +19,4 @@ worker/.wrangler/
 
 # store uploads (built files)
 release/
+__pycache__/

@@ -318,3 +318,35 @@ body:has(#service[open]) #disclaimer, body:has(#details:not([hidden])) #disclaim
 
 /* no grey/teal flash on tap in Android and iOS web views */
 summary, button, .click { -webkit-tap-highlight-color: transparent; }
+
+/* AR view (phones): the camera picture with the stations pinned over it */
+#ar-open {
+  position: fixed; right: 12px; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 3;
+  width: 52px; height: 52px; border-radius: 50%; border: 0; background: #111; color: #fff;
+  font: 700 16px/1 Helvetica Neue, Helvetica, Arial, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.3); cursor: pointer;
+}
+body:has(#left[open]) #ar-open, body:has(#service[open]) #ar-open, body:has(#details:not([hidden])) #ar-open { display: none; }
+#ar { position: fixed; inset: 0; z-index: 20; background: #000; overflow: hidden; touch-action: none; }
+#ar[hidden] { display: none; }
+#ar video, #ar canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ar video { object-fit: cover; }
+#ar .ar-top {
+  position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); left: 10px; right: 10px;
+  display: flex; align-items: center; gap: 10px; pointer-events: none;
+}
+#ar .ar-top > * { pointer-events: auto; }
+#ar .ar-close { flex: none; }
+#ar .ar-status, #ar .ar-guide, #ar .ar-hint {
+  background: rgba(255,255,255,.92); color: #111; font-size: 13px; line-height: 1.3; padding: 6px 10px; border-radius: 6px;
+}
+#ar .ar-guide {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  font-weight: 700; white-space: nowrap; pointer-events: none;
+}
+#ar .ar-hint {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+  width: max-content; max-width: calc(100% - 32px); pointer-events: none;
+}
+#ar .ar-guide[hidden], #ar .ar-hint[hidden] { display: none; }
+body.ar-on #disclaimer { z-index: 21; }
+#ar .ar-close { background: #111; color: #fff; border: 0; padding: 8px 14px; font: 700 14px/1 Helvetica Neue, Helvetica, Arial, sans-serif; border-radius: 6px; cursor: pointer; }

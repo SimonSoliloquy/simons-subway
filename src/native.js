@@ -8,7 +8,8 @@
 //   stop on its own; on Android an ongoing notification with the same text.
 // - The station widget (iOS): the app leaves the next arrivals at the saved station where the
 //   widget can read them (an App Group); the widget counts them down until they pass.
-// - Haptics, the native share sheet, location for "Nearest station", and links that open the app.
+// - Haptics, the native share sheet, location for "Nearest station" and the AR view, and links that
+//   open the app.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
@@ -166,6 +167,26 @@ export async function currentPosition() {
     (err) => reject(new Error(err.code === 1 ? 'Location permission was declined.' : 'Could not find your location.')),
     { enableHighAccuracy: false, timeout: 15_000, maximumAge: 60_000 },
   ));
+}
+/**
+ * Follows the phone's position for the AR view: calls back with {lat, lon, acc} (acc: metres) on each
+ * fix, and with an Error when location is off. Returns a function that stops following.
+ */
+export function watchPosition(cb) {
+  const fix = (c) => cb({ lat: c.latitude, lon: c.longitude, acc: c.accuracy || 0 });
+  const fail = (err) => cb(new Error(/denied|permission/i.test(err?.message || '') || err?.code === 1
+    ? 'Location is turned off for Simon\'s Subway.' : 'Could not find your location. Try again outdoors.'));
+  if (NATIVE) {
+    let id = null, stopped = false;
+    Geolocation.requestPermissions({ permissions: ['location'] }).catch(() => null).then(() => (stopped ? null
+      : Geolocation.watchPosition({ enableHighAccuracy: true, timeout: 20_000, maximumAge: 2_000 }, (p, err) => (err ? fail(err) : p && fix(p.coords)))))
+      .then((w) => { id = w; if (stopped && w) Geolocation.clearWatch({ id: w }); })
+      .catch(fail);
+    return () => { stopped = true; if (id) quiet(Geolocation.clearWatch({ id })); };
+  }
+  if (!navigator.geolocation) { cb(new Error('This browser cannot share its location.')); return () => {}; }
+  const id = navigator.geolocation.watchPosition((p) => fix(p.coords), fail, { enableHighAccuracy: true, timeout: 20_000, maximumAge: 2_000 });
+  return () => navigator.geolocation.clearWatch(id);
 }
 /**
  * The nearest stations to a point. origin: subway.json's [LAT0, LON0, KX, KZ] (the map's linear

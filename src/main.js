@@ -7,6 +7,8 @@ import { TrainRenderer, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
 import { initProtos, fetchTrips, fetchAlerts, fetchOutages, routeStatus, TRIP_FEEDS } from './realtime.js';
 import * as native from './native.js';
+import { createTwoFinger } from './gestures.js';
+import { createAR } from './ar.js';
 
 const TRIP_REFRESH_MS = 15_000;
 const ALERT_REFRESH_MS = 30_000;
@@ -91,9 +93,9 @@ controls.minDistance = 0.04;
 controls.maxDistance = 120;
 controls.screenSpacePanning = false;
 // map-style controls: drag (one finger) moves the map, right-drag turns and tilts the view,
-// scroll zooms. On a phone, as in map apps: one finger moves; with two, pinch zooms, dragging
-// moves, twisting turns the map, and dragging both fingers straight up or down tilts it (see
-// twoFingerGestures below; OrbitControls only does the pinch and the two-finger move).
+// scroll zooms. On a phone, as in map apps: one finger moves; with two, pinch zooms, twisting turns
+// the map, and moving both fingers up or down tilts it, all in the same gesture (see twoFingerGestures
+// below; OrbitControls does only the one-finger move on a touch screen).
 controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
 // Rotation settles quickly so it stops where it is let go; panning keeps its soft glide.
@@ -2085,78 +2087,71 @@ function updateHover() {
   tooltip.style.top = pointer.y + 14 + 'px';
 }
 
-// ---------- two-finger twist and tilt on touch screens ----------
-// OrbitControls turns the view only from the midpoint of the two fingers, so a twist did nothing and
-// a sideways drag spun the map. Here a twist turns the map around the point between the fingers
-// (after a few degrees, so a pinch doesn't wobble it), and a two-finger drag straight up or down,
-// fingers side by side, tilts it; that tilt is decided in the first few pixels and then holds for
-// the gesture, with OrbitControls' pinch and move paused.
+// ---------- two fingers on touch screens ----------
+// One gesture does it all at once, as in map apps: pinch zooms toward the fingers, a twist turns the
+// map about the point between them, and both fingers moving the same way up or down tilts it (sideways
+// moves it). src/gestures.js reads the fingers; this turns each step into camera moves. OrbitControls
+// sits out while two fingers are down (it keeps the one-finger drag, the mouse and the wheel).
+// Before: the tilt was decided once, in the first few pixels, and only when the fingers sat side by
+// side, both moved almost straight up or down and their spread held within 12%; most real drags
+// failed one of those tests and became a pinch for the rest of the gesture.
 const twoFingerGestures = (() => {
-  const pts = new Map();          // pointerId -> {x, y}
-  let g = null;                   // the gesture under way while two fingers are down
+  const fingers = createTwoFinger();
   const ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  const ndc = new THREE.Vector2(), hit = new THREE.Vector3(), off = new THREE.Vector3(), sph = new THREE.Spherical();
+  const ndc = new THREE.Vector2(), off = new THREE.Vector3(), sph = new THREE.Spherical(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion();
   const groundAt = (x, y) => {
     const r = canvas.getBoundingClientRect();
     ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    return ray.ray.intersectPlane(ground, hit) ? hit.clone() : null;
+    return ray.ray.intersectPlane(ground, new THREE.Vector3());
   };
-  const pair = () => { const [a, b] = [...pts.values()]; return { a, b, ang: Math.atan2(b.y - a.y, b.x - a.x), dist: Math.hypot(b.x - a.x, b.y - a.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; };
   const pause = (on) => { controls.enablePan = controls.enableZoom = !on; };
-  const end = () => { if (g) pause(false); g = null; };
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'touch') return;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 2) {
-      const p = pair();
-      g = { mode: null, start: p, last: p, twist: 0, turning: false, starts: new Map([...pts].map(([id, v]) => [id, { ...v }])) };
-      pause(true); // until the gesture is read as a tilt or not
-    } else end();
+    pause(fingers.down(e.pointerId, e.clientX, e.clientY));
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'touch' || !pts.has(e.pointerId)) return;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (!g || pts.size !== 2) return;
-    const p = pair();
-    if (!g.mode) {
-      // read the gesture once the fingers have moved a little
-      const moves = [...pts].map(([id, v]) => ({ dx: v.x - g.starts.get(id).x, dy: v.y - g.starts.get(id).y }));
-      const far = Math.max(...moves.map((m) => Math.hypot(m.dx, m.dy))), near = Math.min(...moves.map((m) => Math.hypot(m.dx, m.dy)));
-      // touch events report one finger at a time: wait until both have moved (or one has gone far)
-      if (far < 10 || (near < 5 && far < 30)) return;
-      const sideBySide = Math.abs(Math.sin(g.start.ang)) < 0.55;            // within ~33° of level
-      const upDown = moves.every((m) => Math.abs(m.dy) > 1.5 * Math.abs(m.dx)) && Math.sign(moves[0].dy) === Math.sign(moves[1].dy);
-      const steady = Math.abs(p.dist / g.start.dist - 1) < 0.12;
-      g.mode = sideBySide && upDown && steady ? 'tilt' : 'map';
-      if (g.mode === 'map') pause(false);
-      // fall through: this move, and what came before it, counts from where the fingers started
+    if (e.pointerType !== 'touch') return;
+    const s = fingers.move(e.pointerId, e.clientX, e.clientY);
+    if (!s) return;
+    camera.updateMatrixWorld(); // the other finger's step may have moved it since the last frame
+    // the ground between the fingers, or the centre of the view when they are above the horizon
+    const pivotAt = () => groundAt(s.mx, s.my) || controls.target.clone();
+    if (s.twist) {
+      const pivot = pivotAt();
+      q.setFromAxisAngle(up, s.twist);
+      for (const v of [camera.position, controls.target]) v.sub(pivot).applyQuaternion(q).add(pivot);
+      camera.lookAt(controls.target); camera.updateMatrixWorld();
     }
-    if (g.mode === 'tilt') {
+    if (s.zoom !== 1) {
+      // zoom toward the point between the fingers, within the zoom limits
+      const dist = camera.position.distanceTo(controls.target);
+      const k = Math.min(controls.maxDistance, Math.max(controls.minDistance, dist * s.zoom)) / dist;
+      const pivot = pivotAt();
+      for (const v of [camera.position, controls.target]) v.sub(pivot).multiplyScalar(k).add(pivot);
+      camera.updateMatrixWorld();
+    }
+    if (s.pan) {
+      const a = groundAt(s.mx, s.my), b = groundAt(s.mx + s.pan, s.my);
+      if (a && b) { a.sub(b); camera.position.add(a); controls.target.add(a); }
+    }
+    if (s.tilt) {
       off.copy(camera.position).sub(controls.target);
       sph.setFromVector3(off);
       // fingers up tilts toward the horizon, as in map apps; the whole screen height is ~90°
-      sph.phi = Math.min(controls.maxPolarAngle, Math.max(0.001, sph.phi - (p.my - g.last.my) * (Math.PI / 2) / innerHeight));
+      sph.phi = Math.min(controls.maxPolarAngle, Math.max(0.001, sph.phi - s.tilt * (Math.PI / 2) / innerHeight));
       off.setFromSpherical(sph);
       camera.position.copy(controls.target).add(off);
-    } else {
-      let d = p.ang - g.last.ang;
-      if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
-      g.twist += d;
-      if (!g.turning && Math.abs(g.twist) > 0.14) { g.turning = true; d = g.twist; } // ~8° before the map turns
-      const pivot = g.turning && groundAt(p.mx, p.my);
-      if (pivot) {
-        // turn camera and target together about the vertical through the point between the fingers,
-        // so the map turns with the fingers
-        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), d);
-        for (const v of [camera.position, controls.target]) v.sub(pivot).applyQuaternion(q).add(pivot);
-        camera.lookAt(controls.target);
-      }
     }
-    g.last = p;
+    camera.lookAt(controls.target);
   });
-  for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, (e) => { pts.delete(e.pointerId); if (pts.size < 2) end(); });
-  return { get mode() { return g?.mode || null; } };
+  // capture phase: un-pause before OrbitControls' own listener restarts the one-finger move
+  for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, (e) => {
+    if (e.pointerType !== 'touch') return;
+    fingers.up(e.pointerId);
+    if (!fingers.active) pause(false);
+  }, { capture: true });
+  return { get active() { return fingers.active; } };
 })();
 
 // ---------- collapsible panels (all start closed) ----------
@@ -2297,10 +2292,32 @@ function updateZoom() {
   layoutStations();
 }
 
+// ---------- AR view (phones): the camera with the stations pinned where they are ----------
+let ar = null;
+const arBtn = $('#ar-open');
+function setupAR() {
+  // every complex at its true position (the map draws them slightly moved apart), with its routes
+  const places = [...net.complexes.values()].map((c) => ({
+    id: c.members[0].id, ids: c.ids, name: c.name, ada: c.ada,
+    x: c.members.reduce((t, m) => t + m.gx, 0) / c.members.length,
+    z: c.members.reduce((t, m) => t + m.gz, 0) / c.members.length,
+    get routes() {
+      return routesOf(c).map((r) => ({ label: (net.routes[r]?.short || r).replace(/X$/, ''), color: net.routes[r]?.color || '#555', text: net.routes[r]?.text || '#fff' }));
+    },
+  }));
+  ar = createAR({ places, origin: net.origin, onOpen: (id) => select({ kind: 'station', id }, { fly: true }) });
+  if (!ar.supported() || !matchMedia('(pointer: coarse)').matches) return;
+  arBtn.hidden = false;
+  arBtn.addEventListener('click', async () => {
+    try { native.haptic(); await ar.open(); } catch (err) { toast(esc(err.message || 'Could not start the AR view.')); }
+  });
+}
+
 // ---------- main loop ----------
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(0.1, clock.getDelta());
+  if (ar?.active) { requestAnimationFrame(frame); return; } // the AR view draws instead
   updateFlight();
   updateZoom();
   updateTrains(dt);
@@ -2367,6 +2384,7 @@ async function start() {
   }
   const stationParam = new URLSearchParams(location.search).get('station');
   if (stationParam && net.stations.has(stationParam)) select({ kind: 'station', id: stationParam }, { fly: true });
+  setupAR();
   frame();
   setInterval(tick, 1000);
   setStatus('Connecting to MTA feeds…');
