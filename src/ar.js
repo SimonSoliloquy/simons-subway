@@ -15,9 +15,11 @@
 // compass to roughly 5–20°. Steel and traffic pull the compass, so a sideways drag on the view turns
 // every pin by hand to line one up with the street; that trim is kept until the AR view closes.
 //
-// Not yet: trains under the ground (the X-ray view) and station depth. They come next.
+// X-ray: the live trains near you, drawn where they run under the street or up on the El (xray.js).
+// The X-ray button turns them on and off.
 import * as THREE from 'three';
 import * as native from './native.js';
+import { createXRay } from './xray.js';
 
 // NYC magnetic declination, 2026 (NOAA WMM): about 12.7° west. The phones' compasses give magnetic
 // north; the map is true north.
@@ -91,7 +93,7 @@ export function orientationQuaternion(q, alphaDeg, betaDeg, gammaDeg, screenDeg)
  * places: [{id, name, x, z, routes: [{label, color, text}], ada}] (x, z: map km, true geography);
  * origin: subway.json's origin; onOpen(id): a label was tapped (show that station on the map).
  */
-export function createAR({ places, origin, onOpen, onClose, onPinRequest }) {
+export function createAR({ places, origin, onOpen, onClose, onPinRequest, getTrains, colorOf, hasLiveData }) {
   let root, video, canvas, renderer, scene, camera, statusEl, hintEl, guideEl;
   let stream = null, stopWatch = null, raf = 0, active = false;
   let user = null, acc = 0;            // map km; GPS accuracy, m
@@ -102,6 +104,7 @@ export function createAR({ places, origin, onOpen, onClose, onPinRequest }) {
   let trim = 0;                        // degrees the user turned the pins by hand
   let entrances = [];                  // [{station, x, z, kind}] when built
   let nearest = null;                  // the nearest station, from the last position
+  let xray = null;                     // the X-ray layer (trains under the street), when getTrains is given
   const target = new THREE.Quaternion();
   const labels = new Map();            // place id -> {sprite, pin, rings, key}
   const group = new THREE.Group();
@@ -119,6 +122,8 @@ export function createAR({ places, origin, onOpen, onClose, onPinRequest }) {
         <div class="ar-status">Starting the camera…</div>
         <button class="ar-pin act" type="button">Pin me</button>
       </div>
+      <button class="ar-xray act on" type="button" aria-pressed="true" hidden>X-ray</button>
+      <div class="ar-xnote" hidden></div>
       <div class="ar-guide" hidden></div>
       <div class="ar-hint">Pins off? Tap Pin me to show where you're standing, or drag sideways to turn them.</div>`;
     document.body.append(root);
@@ -129,11 +134,20 @@ export function createAR({ places, origin, onOpen, onClose, onPinRequest }) {
     guideEl = root.querySelector('.ar-guide');
     root.querySelector('.ar-close').addEventListener('click', () => close());
     root.querySelector('.ar-pin').addEventListener('click', () => startPin());
+    const xrayBtn = root.querySelector('.ar-xray');
+    xrayBtn.addEventListener('click', () => {
+      if (!xray) return;
+      xray.visible = !xray.visible;
+      xrayBtn.classList.toggle('on', xray.visible);
+      xrayBtn.setAttribute('aria-pressed', String(xray.visible));
+      if (!xray.visible) xnote('');
+    });
     renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     scene = new THREE.Scene();
     scene.add(group);
     camera = new THREE.PerspectiveCamera(60, 1, 0.5, 5000);
+    if (getTrains && colorOf) { xray = createXRay(scene, colorOf, EYE); xrayBtn.hidden = false; }
     // one finger sideways: turn every pin by hand (compass trim); a tap: open that station
     let drag = null;
     canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, trim, moved: false }; canvas.setPointerCapture?.(e.pointerId); });
@@ -334,7 +348,29 @@ export function createAR({ places, origin, onOpen, onClose, onPinRequest }) {
     }
     declutter();
     guide();
+    if (xray?.visible) { if (user) drawTrains(); else xnote('X-ray: waiting for your location.'); }
     renderer.render(scene, camera);
+  }
+
+  // X-ray: any failure is said on screen, never swallowed
+  let xnoteEl = null, xrayError = null;
+  function xnote(text) {
+    xnoteEl ||= root.querySelector('.ar-xnote');
+    if (xnoteEl.textContent !== text) xnoteEl.textContent = text;
+    xnoteEl.hidden = !text;
+  }
+  function drawTrains() {
+    if (xrayError) return;
+    try {
+      const trains = getTrains(user);
+      xray.update(trains, user);
+      xnote(hasLiveData?.() === false ? 'X-ray: no live train data right now.' : trains.length ? '' : 'X-ray: no trains within 1.2 km right now.');
+    } catch (err) {
+      xrayError = err;
+      xray.clear();
+      xnote(`X-ray stopped: ${err?.message || err}`);
+      console.error('X-ray view failed', err);
+    }
   }
 
   async function loadEntrances() {
@@ -398,6 +434,9 @@ export function createAR({ places, origin, onOpen, onClose, onPinRequest }) {
     video.srcObject = null;
     root.hidden = true;
     document.body.classList.remove('ar-on');
+    xray?.clear();
+    xrayError = null;
+    if (xnoteEl) xnote('');
     onClose?.();
   }
 

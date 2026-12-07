@@ -83,9 +83,19 @@ Entrances: `npm run fetch` downloads NY Open Data `i9wp-a4ja` (MTA Subway Entran
 sits on the nearest entrance and every entrance close by gets a ring on the pavement (elevators in
 accessibility blue); without it, pins go to the stations.
 
-Next, in order: trains under the street (the X-ray view: live trains are already placed along the
-real track, so they are drawn below the pavement at approximate depth), then depth on the main map
-(elevated lines above the ground, subway lines below it, deep stations deeper).
+**X-ray** (on by default, the green button) draws the live trains within 1.2 km as see-through boxes
+in their line's colour, with the route bullet above, where they run: under the street on subway lines,
+up on the El on elevated ones (`src/xray.js`). Positions come from the same live estimate the map
+uses, moved from the map's layout back to true geography; a train is about as long as the real one
+(8 or 10 cars). Depth is approximate: about 12 m down for a tunnel, 9 m up for an El, between two
+stations the depth blends (so a train climbs out of a portal), and the known deep stations have their
+own depth (191 St, about 55 m, is the deepest). Each station's structure (underground, elevated, at
+grade, open cut, embankment) comes from the MTA Stations dataset (`39hk-dx4f`) through `npm run fetch`
+and `npm run data`; until that runs, every station counts as underground. If the X-ray layer fails,
+or there is no live train data, it says so in red on screen.
+
+Next: depth on the main map (elevated lines above the ground, subway lines below it, deep stations
+deeper), from the same structure data.
 
 The app needs the camera permission (`NSCameraUsageDescription`, `android.permission.CAMERA`), so the
 store builds need a new version for it.

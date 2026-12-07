@@ -457,6 +457,21 @@ lines = cover(shape_trips, [i for i in keep_idx if cnt_reg[i]],
 nightLines = cover(shape_night, [i for i in keep_idx if cnt_night[i] >= NIGHT_MIN_TRIPS])
 
 ada = {}
+# station structure, for depth (AR X-ray view): 1 underground, 2 elevated, 3 at grade, 4 open cut, 5 embankment
+STRUCTURE = {"subway": 1, "elevated": 2, "viaduct": 2, "at grade": 3, "open cut": 4, "embankment": 5}
+structure = {}
+for r in json.load(open(os.path.join(ROOT, "raw", "stations_ada.json"))):
+    sid0 = parent_of.get(r["gtfs_stop_id"], r["gtfs_stop_id"])
+    code = STRUCTURE.get(str(r.get("structure") or "").strip().lower(), 0)
+    if code and sid0 not in structure:
+        structure[sid0] = code
+unknown_structure = Counter(str(r.get("structure")) for r in json.load(open(os.path.join(ROOT, "raw", "stations_ada.json")))
+                             if STRUCTURE.get(str(r.get("structure") or "").strip().lower(), 0) == 0)
+if unknown_structure:
+    print("station structure: unknown values", dict(unknown_structure))
+if not structure:
+    sys.exit("no station structure found in raw/stations_ada.json: the X-ray view would put every line underground")
+print(f"station structure: {len(structure)} stations")
 for r in json.load(open(os.path.join(ROOT, "raw", "stations_ada.json"))):
     sid = parent_of.get(r["gtfs_stop_id"], r["gtfs_stop_id"])
     def n(v):
@@ -471,7 +486,7 @@ def rsort(rs):
 
 stations_out = {sid: [r["stop_name"], round(station_xy[sid][0], 4), round(station_xy[sid][1], 4),
                       rsort(station_routes.get(sid, [])), find(sid), rsort(station_night.get(sid, []))]
-                     + ada.get(sid, [0, 0, 0, ""])
+                     + ada.get(sid, [0, 0, 0, ""]) + [structure.get(sid, 0)]
                 for sid, r in parents.items()}
 
 elevators = {}

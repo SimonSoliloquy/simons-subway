@@ -9,6 +9,7 @@ import { initProtos, fetchTrips, fetchAlerts, fetchOutages, routeStatus, TRIP_FE
 import * as native from './native.js';
 import { createTwoFinger } from './gestures.js';
 import { createAR } from './ar.js';
+import { liveTrains } from './xray.js';
 
 const TRIP_REFRESH_MS = 15_000;
 const ALERT_REFRESH_MS = 30_000;
@@ -2332,7 +2333,15 @@ function setupAR() {
       return routesOf(c).map((r) => ({ label: (net.routes[r]?.short || r).replace(/X$/, ''), color: net.routes[r]?.color || '#555', text: net.routes[r]?.text || '#fff' }));
     },
   }));
-  ar = createAR({ places, origin: net.origin, onOpen: (id) => select({ kind: 'station', id }, { fly: true }), onPinRequest: startPin, onClose: () => { pinEl.hidden = true; } });
+  // X-ray: the live trains near you, in true geography, with each station's depth
+  const routeLook = (r) => ({ label: (net.routes[r]?.short || r).replace(/X$/, ''), color: net.routes[r]?.color || '#888', text: net.routes[r]?.text || '#fff' });
+  const xrayDeps = {
+    net, placeTrip, pointAt, undistort, distort, maxMag: MAX_MAG,
+    get trips() { return state.trips.values(); },
+    stationStructure: (id) => net.stations.get(id)?.structure ?? 0,
+  };
+  const getTrains = (user) => liveTrains(xrayDeps, user, Date.now() / 1000);
+  ar = createAR({ places, origin: net.origin, getTrains, colorOf: routeLook, hasLiveData: () => state.trips.size > 0, onOpen: (id) => select({ kind: 'station', id }, { fly: true }), onPinRequest: startPin, onClose: () => { pinEl.hidden = true; } });
   if (!ar.supported() || !matchMedia('(pointer: coarse)').matches) return;
   arBtn.hidden = false;
   arBtn.addEventListener('click', async () => {
