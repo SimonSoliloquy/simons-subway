@@ -42,6 +42,14 @@
     <p class="hint">Drag to move · right-drag to rotate and tilt · scroll to zoom · click a station for live train times · / to search</p>
   </details>
 
+  <div id="pin-me" hidden>
+    <div class="pin-dot" aria-hidden="true"></div>
+    <div class="pin-bar">
+      <span>Move the map so the dot is where you're standing.</span>
+      <button id="pin-here" type="button">I'm here</button>
+      <button id="pin-cancel" type="button">Cancel</button>
+    </div>
+  </div>
   <button id="ar-open" type="button" aria-label="AR view: see the stations through your camera" hidden>AR</button>
 
   <div id="toast" role="status" aria-live="polite" hidden></div>

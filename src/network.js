@@ -21,6 +21,15 @@ export function distort(x, z) {
   const k = (r + MAG_A * MAG_S * SQRT_PI_2 * erf(r / MAG_S)) / r; // ∫ m(r) dr / r
   return [CORE.x + dx * k, CORE.z + dz * k];
 }
+/** The true (km) position of a schematic position: distort() run backwards (it only stretches radially). */
+export function undistort(x, z) {
+  const dx = x - CORE.x, dz = z - CORE.z, R = Math.hypot(dx, dz);
+  if (R < 1e-9) return [x, z];
+  let lo = 0, hi = R;
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (distort(CORE.x + m, CORE.z)[0] - CORE.x < R) lo = m; else hi = m; }
+  const k = (lo + hi) / 2 / R;
+  return [CORE.x + dx * k, CORE.z + dz * k];
+}
 /** Local magnification along the track at a schematic position (for honest speeds). */
 export function mapScale(x, z) {
   // invert roughly: the schematic radius is at least the true radius, so search outward

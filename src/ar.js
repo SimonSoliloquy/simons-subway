@@ -6,6 +6,10 @@
 // stand, the compass and motion sensors for where the camera points. No server, no API key, no
 // account; it runs in the browser (Safari, Chrome) and in the store apps' web view.
 //
+// Where you stand: GPS by default, or tap "Pin me" and put the dot on the map where you are standing
+// (main.js shows the map for that); a pin beats GPS between tall buildings, and the compass still
+// gives the direction the camera points.
+//
 // Accuracy, as asked: approximate but real. Positions are true geography (the same projection as
 // "Nearest station"); GPS is good to roughly 5–30 m outdoors (worse between tall buildings), and the
 // compass to roughly 5–20°. Steel and traffic pull the compass, so a sideways drag on the view turns
@@ -87,10 +91,12 @@ export function orientationQuaternion(q, alphaDeg, betaDeg, gammaDeg, screenDeg)
  * places: [{id, name, x, z, routes: [{label, color, text}], ada}] (x, z: map km, true geography);
  * origin: subway.json's origin; onOpen(id): a label was tapped (show that station on the map).
  */
-export function createAR({ places, origin, onOpen, onClose }) {
+export function createAR({ places, origin, onOpen, onClose, onPinRequest }) {
   let root, video, canvas, renderer, scene, camera, statusEl, hintEl, guideEl;
   let stream = null, stopWatch = null, raf = 0, active = false;
   let user = null, acc = 0;            // map km; GPS accuracy, m
+  let gps = null;                      // the last GPS fix (map km), kept while a pin is in use
+  let pinned = false, pinning = false; // where you stand came from the map / the map is open to set it
   let orient = null;                   // {alpha, beta, gamma} with alpha from true north
   let iosOffset = null;                // smoothed, degrees
   let trim = 0;                        // degrees the user turned the pins by hand
@@ -111,9 +117,10 @@ export function createAR({ places, origin, onOpen, onClose }) {
       <div class="ar-top">
         <button class="ar-close act" type="button">Map</button>
         <div class="ar-status">Starting the camera…</div>
+        <button class="ar-pin act" type="button">Pin me</button>
       </div>
       <div class="ar-guide" hidden></div>
-      <div class="ar-hint">Pins off? Drag sideways to turn them onto the street.</div>`;
+      <div class="ar-hint">Pins off? Tap Pin me to show where you're standing, or drag sideways to turn them.</div>`;
     document.body.append(root);
     video = root.querySelector('video');
     canvas = root.querySelector('canvas');
@@ -121,6 +128,7 @@ export function createAR({ places, origin, onOpen, onClose }) {
     hintEl = root.querySelector('.ar-hint');
     guideEl = root.querySelector('.ar-guide');
     root.querySelector('.ar-close').addEventListener('click', () => close());
+    root.querySelector('.ar-pin').addEventListener('click', () => startPin());
     renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     scene = new THREE.Scene();
@@ -171,7 +179,9 @@ export function createAR({ places, origin, onOpen, onClose }) {
   const ORIENT_EVENT = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
   const onPos = (p) => {
     if (p instanceof Error) { if (!user) statusEl.textContent = p.message; return; }
-    user = toMap(p.lat, p.lon, origin);
+    gps = toMap(p.lat, p.lon, origin);
+    if (pinned) return; // the pin wins
+    user = gps;
     acc = p.acc;
     refresh();
   };
@@ -219,8 +229,9 @@ export function createAR({ places, origin, onOpen, onClose }) {
     if (!user) return;
     const near = nearbyPlaces(places, user);
     nearest = near[0] || null;
+    const where = pinned ? 'pinned on the map' : `GPS ±${Math.max(5, Math.round(acc))} m`;
     statusEl.textContent = near.length
-      ? `${near.length} station${near.length > 1 ? 's' : ''} near you · GPS ±${Math.max(5, Math.round(acc))} m`
+      ? `${near.length} station${near.length > 1 ? 's' : ''} near you · ${where}`
       : 'No subway station within 1.6 km of you.';
     const keep = new Set();
     const s = (LABEL_PX / innerHeight) * 2 * Math.tan((camera.fov * DEG) / 2);
@@ -360,7 +371,7 @@ export function createAR({ places, origin, onOpen, onClose }) {
     root.hidden = false;
     document.body.classList.add('ar-on');
     active = true;
-    trim = 0; iosOffset = null; orient = null; user = null; nearest = null;
+    trim = 0; iosOffset = null; orient = null; user = null; nearest = null; gps = null; pinned = false; pinning = false;
     clearLabels(new Set());
     hintEl.hidden = false;
     video.srcObject = stream;
@@ -378,6 +389,7 @@ export function createAR({ places, origin, onOpen, onClose }) {
   function close() {
     if (!active) return;
     active = false;
+    pinning = false;
     cancelAnimationFrame(raf);
     removeEventListener(ORIENT_EVENT, onOrient);
     stopWatch?.(); stopWatch = null;
@@ -387,6 +399,25 @@ export function createAR({ places, origin, onOpen, onClose }) {
     root.hidden = true;
     document.body.classList.remove('ar-on');
     onClose?.();
+  }
+
+  // ---------- pin where you stand ----------
+  // The AR view steps aside (camera kept on) while main.js shows the map with a dot to place.
+  function startPin() {
+    if (!active || pinning) return;
+    pinning = true;
+    cancelAnimationFrame(raf);
+    root.hidden = true;
+    onPinRequest?.(user || gps);
+  }
+  /** Where you stand, from the map (true km), or null to keep what there was. */
+  function endPin(at) {
+    if (!pinning) return;
+    pinning = false;
+    if (at) { user = { x: at.x, z: at.z }; pinned = true; acc = 0; hintEl.hidden = true; }
+    root.hidden = false;
+    refresh();
+    frame();
   }
 
   const _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2();
@@ -400,5 +431,5 @@ export function createAR({ places, origin, onOpen, onClose }) {
     onOpen?.(id);
   }
 
-  return { open, close, supported, get active() { return active; } };
+  return { open, close, endPin, supported, get active() { return active; }, get pinning() { return pinning; } };
 }

@@ -74,7 +74,9 @@ Tap a label to see that station on the map. It runs in the browser and in the st
 phone's own GPS, compass and motion sensors: no server, no API key, nothing leaves the phone
 (`src/ar.js`). Positions are true geography; GPS is good to about 5–30 m outdoors and the compass to
 about 5–20° (corrected for NYC's 12.7° magnetic declination), so it is approximate. A sideways drag
-turns all the pins by hand to line them up with the street.
+turns all the pins by hand to line them up with the street. **Pin me** swaps GPS for a pin: the map
+comes back with a dot in the middle, you move the map until the dot is where you are standing and tap
+**I'm here** (between tall buildings this beats GPS; the compass still gives the direction).
 
 Entrances: `npm run fetch` downloads NY Open Data `i9wp-a4ja` (MTA Subway Entrances and Exits) and
 `npm run data` writes `public/data/entrances.json` (`scripts/build_entrances.py`). With it, each label

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_MAG } from './network.js';
+import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_MAG, distort, undistort } from './network.js';
 import { TrainRenderer, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
 import { initProtos, fetchTrips, fetchAlerts, fetchOutages, routeStatus, TRIP_FEEDS } from './realtime.js';
@@ -2295,6 +2295,33 @@ function updateZoom() {
 // ---------- AR view (phones): the camera with the stations pinned where they are ----------
 let ar = null;
 const arBtn = $('#ar-open');
+// "Pin me": the map comes back with a dot in the middle; move the map so the dot is where you are
+// standing and tap "I'm here". The map is drawn slightly stretched (see distort in network.js), so the
+// point under the dot is turned back into true position before the AR view uses it.
+const pinEl = $('#pin-me');
+const pinRay = new THREE.Raycaster(), pinGround = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function startPin(at) {
+  menuEl.open = serviceEl.open = false;
+  select(null);
+  pinEl.hidden = false;
+  if (at) {
+    const [x, z] = distort(at.x, at.z);
+    flyTo(new THREE.Vector3(x, 0, z), 0.5, 1);
+  }
+}
+function endPin(confirm) {
+  pinEl.hidden = true;
+  let at = null;
+  if (confirm) {
+    camera.updateMatrixWorld();
+    pinRay.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const hit = pinRay.ray.intersectPlane(pinGround, new THREE.Vector3());
+    if (hit) { const [x, z] = undistort(hit.x, hit.z); at = { x, z }; }
+  }
+  ar.endPin(at);
+}
+$('#pin-here').addEventListener('click', () => endPin(true));
+$('#pin-cancel').addEventListener('click', () => endPin(false));
 function setupAR() {
   // every complex at its true position (the map draws them slightly moved apart), with its routes
   const places = [...net.complexes.values()].map((c) => ({
@@ -2305,7 +2332,7 @@ function setupAR() {
       return routesOf(c).map((r) => ({ label: (net.routes[r]?.short || r).replace(/X$/, ''), color: net.routes[r]?.color || '#555', text: net.routes[r]?.text || '#fff' }));
     },
   }));
-  ar = createAR({ places, origin: net.origin, onOpen: (id) => select({ kind: 'station', id }, { fly: true }) });
+  ar = createAR({ places, origin: net.origin, onOpen: (id) => select({ kind: 'station', id }, { fly: true }), onPinRequest: startPin, onClose: () => { pinEl.hidden = true; } });
   if (!ar.supported() || !matchMedia('(pointer: coarse)').matches) return;
   arBtn.hidden = false;
   arBtn.addEventListener('click', async () => {
@@ -2317,7 +2344,7 @@ function setupAR() {
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(0.1, clock.getDelta());
-  if (ar?.active) { requestAnimationFrame(frame); return; } // the AR view draws instead
+  if (ar?.active && !ar.pinning) { requestAnimationFrame(frame); return; } // the AR view draws instead
   updateFlight();
   updateZoom();
   updateTrains(dt);

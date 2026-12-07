@@ -72,3 +72,12 @@ test('labels float higher up close and near the horizon far away', () => {
   assert.ok(labelElevation(40) > labelElevation(400));
   assert.ok(labelElevation(1500) >= 2.5);
 });
+
+test('pin on the map: the stretched map position turns back into the true position', async () => {
+  const { distort, undistort } = await import('../src/network.js');
+  for (const [x, z] of [[1.37, -5.24], [0, 0], [-3, 8], [12, -20], [1.0, -1.5]]) {
+    const [sx, sz] = distort(x, z);
+    const [tx, tz] = undistort(sx, sz);
+    near(Math.hypot(tx - x, tz - z) * 1000, 0, 0.5); // within half a metre
+  }
+});
