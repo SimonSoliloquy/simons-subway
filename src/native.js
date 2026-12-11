@@ -199,6 +199,12 @@ export function nearestStations({ lat, lon }, origin, stations, n = 3) {
     .sort((a, b) => a.km - b.km).slice(0, n);
 }
 
+// ---------- back from the background ----------
+/** Calls back when the app comes back to the front (the page also sees visibilitychange). */
+export function onResume(cb) {
+  if (NATIVE) quiet(App.addListener('resume', cb));
+}
+
 // ---------- links that open the app ----------
 /**
  * Calls back with each link that opens the app: a ride link (Universal Link / App Link to

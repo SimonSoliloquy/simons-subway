@@ -37,8 +37,6 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>Simon’s Subway shows the stations around you over the camera picture in the AR view. The picture stays on your phone.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Simon’s Subway uses your location, on your phone only, to find the station nearest to you and to place stations in the AR view.</string>
 	<key>NSMotionUsageDescription</key>

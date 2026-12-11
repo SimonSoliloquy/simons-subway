@@ -1,6 +1,8 @@
 # Store listing — Simon's Subway 1.0
 
-Draft of 2026-12-02. Paste into App Store Connect and the Play Console.
+Draft of 2026-12-02, updated 2026-12-11 for the test builds (TestFlight and Play closed test). Paste into App Store Connect and the Play Console.
+
+This text is for the test builds. Ads and "Remove ads" come only in the released 1.0: see "1.0 release changes (after testing)" at the end.
 
 ## Shared
 
@@ -8,7 +10,7 @@ Draft of 2026-12-02. Paste into App Store Connect and the Play Console.
 - **Support / website URL:** https://simonsoliloquy.com/simons-subway/
 - **Category:** Navigation (Apple, secondary Travel) · Maps & Navigation (Google)
 - **Age rating:** 4+ (Apple) · Everyone (Google). No violence, gambling, user chat, or web browsing outside the app.
-- **Price:** Free, no in-app purchases, no ads.
+- **Price:** Free. The test builds have no ads and no in-app purchases.
 
 ## App Store (Apple)
 
@@ -25,19 +27,19 @@ Simon's Subway shows every New York City subway train moving live on a 3D map.
 
 Trains run on the real track from the MTA's live data, with their line colours, direction and route emblem. The map is drawn in the style New Yorkers know: lines side by side, local and express stops, every station labelled.
 
-• Live trains on every line, updated every few seconds
+• Live trains on every line, refreshed every 5 seconds
 • Tap a station for arrival countdowns, northbound and southbound
 • Tap a train to see which train it is and where it is going
 • "I'm on this train": follow your ride on a live strip map and pick your stop
 • Arrival alerts at the stop before yours and on arrival, even with the app closed
-• "My train" on your lock screen and in the Dynamic Island, counting down to your stop
-• A home-screen widget with the next trains at your station
-• Nearest station in one tap, and Siri: "Next trains at Union Sq in Simon's Subway"
+• "My train" on your lock screen and in the Dynamic Island, counting down to your stop (iPhone)
+• A home-screen widget with the next trains at your station (iPhone)
+• Nearest station in one tap, and Siri: "Nearest station in Simon's Subway" (iPhone)
 • Share your ride with a link that opens right in the app, so friends can watch your train come in
 • Late-night service map and accessible stations
 • Service alerts and elevator outages
 
-No account, no ads, no tracking.
+No account. No tracking.
 
 Simon's Subway is an independent app and is not affiliated with or endorsed by the Metropolitan Transportation Authority. Train data courtesy of the MTA.
 
@@ -68,11 +70,21 @@ Train data comes from the MTA's public real-time feeds. The app is not affiliate
 
 - **App name** (30): `Simon's Subway`
 - **Short description** (80): `Every NYC subway train, live on a 3D map. Countdowns, alerts and ride sharing.`
-- **Full description:** the Apple description above, without the "Terms of use" line.
+- **Full description:** the Apple description above, without the "Terms of use" line. Android has no Live Activity, Dynamic Island, widget or Siri yet: delete the four lines marked "(iPhone)" or the "(iPhone)" parts.
 - **Graphics:** icon 512 × 512, feature graphic 1024 × 500, at least 2 phone screenshots.
 - **Data safety** (my reading of the code; check before submitting). Location for "Nearest station" stays on the phone, so it is not declared as collected:
   - Collects data: **Yes** — App activity › Other actions (the optional ride record). Shared with third parties: **No**.
   - Collection is **optional**. Encrypted in transit: **Yes**. Users can request deletion: **Yes** (via the link on the privacy page).
   - Purpose: **App functionality**.
-- **Ads:** No. **Government app:** No. **News app:** No.
+- **Ads:** No (test builds only; the released 1.0 has ads: see the last section). **Government app:** No. **News app:** No.
 - **Testing track:** Closed testing, at least 12 testers opted in for 14 days before production access (personal account rule).
+
+## 1.0 release changes (after testing)
+
+Do this before the released 1.0. The test text above says "no ads" and has no purchase. The released 1.0 is free with ads and a one-time purchase.
+
+- Description: add the ads and "Remove ads" lines (small AdMob banner, a capped full-screen ad when the app opens, non-personalised, no tracking; $5 one-time "Remove ads"). Keep "No account. No tracking." only if it is still true with AdMob.
+- Price line: "Free with ads. $5 one-time in-app purchase: Remove ads."
+- Apple: add the in-app purchase and update App Privacy (AdMob). Review notes: say how to see the ad and how to test "Remove ads".
+- Google: set "Ads: Yes", declare the in-app purchase, update Data safety for AdMob.
+- Update the privacy page (it says "no ads" now).

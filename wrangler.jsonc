@@ -16,7 +16,7 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/simons-subway/api/*"]
   },
-  "ratelimits": [{ "name": "FEEDS_LIMIT", "namespace_id": "1101", "simple": { "limit": 90, "period": 60 } }],
+  "ratelimits": [{ "name": "FEEDS_LIMIT", "namespace_id": "1101", "simple": { "limit": 600, "period": 60 } }],
   "routes": [
     { "pattern": "simonsoliloquy.com/simons-subway", "zone_name": "simonsoliloquy.com" },
     { "pattern": "simonsoliloquy.com/simons-subway/*", "zone_name": "simonsoliloquy.com" }

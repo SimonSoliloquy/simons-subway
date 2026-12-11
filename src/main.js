@@ -5,13 +5,18 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_MAG } from './network.js';
 import { TrainRenderer, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
-import { initProtos, fetchTrips, fetchAlerts, fetchOutages, routeStatus, TRIP_FEEDS } from './realtime.js';
+import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
 import * as native from './native.js';
 import { createTwoFinger } from './gestures.js';
 import { createAR } from './ar.js';
 
-const TRIP_REFRESH_MS = 15_000;
-const ALERT_REFRESH_MS = 30_000;
+// Trips and alerts come in one request every 5 s while the map is on screen (Simon, 2026-12-11:
+// "I'm not sure that ten seconds is fast enough"), with only the feeds that changed.
+const LIVE_REFRESH_MS = 5_000;
+// Back on screen after a while away, each train glides along the track to where it is now
+// (Simon: "just make the trains zoom to their current position"), over about a second.
+const GLIDE_MS = 1_200;
+const glide = { pending: false, until: 0 };
 const OUTAGE_REFRESH_MS = 120_000;
 const STALE_S = 60;        // MTA terms: older data must be flagged as possibly not real time
 const KEEP_FAILED_FEED_S = 300; // a failed feed's last trains stay this long (flagged as not real time)
@@ -1010,7 +1015,10 @@ function updateTrains(dt) {
       // and one that is ahead waits, so trains never jump. Only a large error snaps.
       const fresh = v.shape !== pos.shape || v.s === undefined;
       const behind = pos.sEst - v.s;
-      if (fresh || behind > 3 || behind < -1.5) {
+      if (!fresh && performance.now() < glide.until) {
+        // just back on screen: ease to the new place (most of the way in ~0.6 s), no jump
+        v.s += behind * Math.min(1, dt * 5); v.speed = 0;
+      } else if (fresh || behind > 3 || behind < -1.5) {
         v.shape = pos.shape; v.s = pos.sEst; v.speed = 0;
       } else {
         const left = pos.sNext - v.s;
@@ -2183,13 +2191,28 @@ function renderLiveStatus() {
   const errs = state.feedErrors.length ? ` · ${state.feedErrors.length} feed(s) failed` : '';
   const stale = isStale();
   setStatus(`${state.moving} trains running · ${freshText()}${stale ? ' · may not be real time' : ''}${errs}`,
-    state.feedErrors.length === TRIP_FEEDS.length ? 'error' : stale ? 'live stale' : 'live');
+    state.feedErrors.length === TRIP_FEED_NAMES.length ? 'error' : stale ? 'live stale' : 'live');
 }
-async function refreshTrips() {
+// The trips and alerts, every 5 s. Feeds that have not changed are not decoded again, and when no
+// trip feed changed there is nothing to redraw (the trains keep driving on the last data).
+async function refreshLive() {
+  let live;
   try {
-    const { trips, feedTime, feedTimes, newest, errors } = await fetchTrips();
+    live = await fetchLive();
+  } catch (err) {
+    console.error(err);
+    setStatus('Realtime feeds unavailable: ' + err.message, 'error');
+    return;
+  }
+  if (live.alerts) applyAlerts(live.alerts);
+  if (live.trips) applyTrips(live.trips);
+  else renderLiveStatus(); // the data age in the status line still moves on
+  if (glide.pending) { glide.pending = false; glide.until = performance.now() + GLIDE_MS; }
+}
+function applyTrips({ trips, feedTime, feedTimes, newest, errors }) {
+  try {
     let oldest = 0;
-    if (!trips.size && errors.length === TRIP_FEEDS.length) throw new Error('all feeds failed');
+    if (!trips.size && errors.length === TRIP_FEED_NAMES.length) throw new Error('all feeds failed');
     // a feed that fails once keeps its last trains for up to 5 minutes (flagged by the data age)
     // rather than wiping a whole line off the map
     const nowS = Date.now() / 1000;
@@ -2224,16 +2247,11 @@ async function refreshTrips() {
     setStatus('Realtime feeds unavailable: ' + err.message, 'error');
   }
 }
-async function refreshAlerts() {
-  try {
-    state.alerts = await fetchAlerts();
-    state.status = routeStatus(state.alerts);
-    renderStatusBox();
-    renderAlerts();
-  } catch (err) {
-    console.error(err);
-    $('#alert-list').innerHTML = `<p class="muted">Alerts unavailable: ${esc(err.message)}</p>`;
-  }
+function applyAlerts(alerts) {
+  state.alerts = alerts;
+  state.status = routeStatus(state.alerts);
+  renderStatusBox();
+  renderAlerts();
 }
 async function refreshOutages() {
   try {
@@ -2244,19 +2262,33 @@ async function refreshOutages() {
   } catch (err) { console.error(err); }
 }
 
-// A hidden page (another tab, a locked phone) makes no feed requests, to save the site's data
-// allowance; coming back refreshes whatever is due at once. The one exception: during a ride
-// with a stop still ahead, trips keep refreshing once a minute so the arrival alerts still fire.
+// A hidden page (another tab, a locked phone, the app in the background) makes no feed requests;
+// coming back refreshes at once and the trains glide to where they are now. The one exception
+// (kept by Simon, 2026-12-11): during a ride with a stop still ahead, the live data keeps
+// refreshing once a minute so the arrival alerts stay right.
 const HIDDEN_RIDE_REFRESH_MS = 60_000;
 const refreshes = [];
 const rideAlertsPending = () => { const r = state.ride; return !!(r && !r.ended && !r.shared && r.dest && !r.arrived); };
 function refreshEvery(fn, ms, hiddenMs = () => 0) { refreshes.push({ fn, ms, hiddenMs, last: Date.now() }); }
+let wasHidden = document.visibilityState === 'hidden';
 function runRefreshes() {
   const hidden = document.visibilityState === 'hidden', now = Date.now();
+  if (wasHidden && !hidden) onReturn();
+  wasHidden = hidden;
   for (const r of refreshes) {
     const gap = hidden ? r.hiddenMs() : r.ms;
     if (gap && now - r.last >= gap) { r.last = now; r.fn(); }
   }
+}
+// Back on screen: fetch now, not at the next 5 s tick; the trains glide from where they were
+// (the map does not draw while hidden) to their new places as soon as the data is in.
+let lastReturn = -1e9;
+function onReturn() {
+  if (performance.now() - lastReturn < 2000) return; // visibilitychange and the app's resume both fire
+  lastReturn = performance.now();
+  glide.pending = true; glide.until = performance.now() + 10_000; // until the data is in (at most 10 s)
+  const live = refreshes.find((r) => r.fn === refreshLive);
+  if (live) live.last = 0;
 }
 
 // On a phone the station card covers the lower half of the screen, so the view is lifted
@@ -2293,9 +2325,13 @@ function updateZoom() {
 }
 
 // ---------- AR view (phones): the camera with the stations pinned where they are ----------
+// Off in 1.0 (Simon, 2026-12-11: "cut the AR stuff for now"): it shows only in a build with
+// VITE_AR=on, and the store apps ship without the camera permission.
+const AR_ON = import.meta.env.VITE_AR === 'on';
 let ar = null;
 const arBtn = $('#ar-open');
 function setupAR() {
+  if (!AR_ON) return;
   // every complex at its true position (the map draws them slightly moved apart), with its routes
   const places = [...net.complexes.values()].map((c) => ({
     id: c.members[0].id, ids: c.ids, name: c.name, ada: c.ada,
@@ -2369,6 +2405,7 @@ async function start() {
   if (!state.ride || state.ride.ended || state.ride.shared) native.endLiveRide();
   nativeAlertsOk = await native.notificationsAllowed();
   native.onAppLink(openLink);
+  native.onResume(() => { wasHidden = true; runRefreshes(); }); // the app back from the background
   // open on the whole network as the printed map: overhead, flat, rotated like the MTA map
   computeHome();
   controls.target.copy(HOME.target);
@@ -2390,10 +2427,9 @@ async function start() {
   setStatus('Connecting to MTA feeds…');
   refreshOutages();
   await initProtos();
-  await Promise.all([refreshTrips(), refreshAlerts()]);
+  await refreshLive();
   refreshEvery(refreshOutages, OUTAGE_REFRESH_MS);
-  refreshEvery(refreshTrips, TRIP_REFRESH_MS, () => (rideAlertsPending() ? HIDDEN_RIDE_REFRESH_MS : 0));
-  refreshEvery(refreshAlerts, ALERT_REFRESH_MS);
+  refreshEvery(refreshLive, LIVE_REFRESH_MS, () => (rideAlertsPending() ? HIDDEN_RIDE_REFRESH_MS : 0));
   setInterval(runRefreshes, 1000);
   document.addEventListener('visibilitychange', runRefreshes);
 }

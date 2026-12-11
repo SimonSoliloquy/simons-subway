@@ -42,9 +42,9 @@ test('relay falls back to gzip, then to raw bytes', async () => {
 });
 
 test('feed refreshes go through the visibility-aware scheduler, not bare intervals', () => {
-  assert.doesNotMatch(main, /setInterval\(refresh(Trips|Alerts|Outages)/);
-  assert.match(main, /refreshEvery\(refreshTrips, TRIP_REFRESH_MS, \(\) => \(rideAlertsPending\(\)/);
-  assert.match(main, /refreshEvery\(refreshAlerts, ALERT_REFRESH_MS\)/);
+  assert.doesNotMatch(main, /setInterval\(refresh(Live|Outages)/);
+  assert.match(main, /const LIVE_REFRESH_MS = 5_000;/);
+  assert.match(main, /refreshEvery\(refreshLive, LIVE_REFRESH_MS, \(\) => \(rideAlertsPending\(\)/);
   assert.match(main, /refreshEvery\(refreshOutages, OUTAGE_REFRESH_MS\)/);
   assert.match(main, /const gap = hidden \? r\.hiddenMs\(\) : r\.ms;/);
 });

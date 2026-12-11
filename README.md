@@ -68,6 +68,10 @@ touch like the bands on the printed map. Same-trunk services (A/C/E, B/D/F/M…)
 
 ## AR view (phones)
 
+**Off in 1.0** (2026-12-11): the button shows only in a build with `VITE_AR=on`
+(`VITE_AR=on npm run dev`), and the store apps ship without the camera permission. It comes back in a
+later update; `src/ar.js` and its tests stay.
+
 The **AR** button (phones only) opens the rear camera with every station near you pinned where it
 really is: its route bullets, name and distance float over the street on a pin down to the station.
 Tap a label to see that station on the map. It runs in the browser and in the store apps, with the
@@ -85,8 +89,9 @@ Next, in order: trains under the street (the X-ray view: live trains are already
 real track, so they are drawn below the pavement at approximate depth), then depth on the main map
 (elevated lines above the ground, subway lines below it, deep stations deeper).
 
-The app needs the camera permission (`NSCameraUsageDescription`, `android.permission.CAMERA`), so the
-store builds need a new version for it.
+To bring it back in the store apps: build with `VITE_AR=on` and add the camera permission again
+(`NSCameraUsageDescription` in `ios/App/App/Info.plist`, `android.permission.CAMERA` and the camera
+`uses-feature` in `android/app/src/main/AndroidManifest.xml`).
 
 ## Touch gestures
 

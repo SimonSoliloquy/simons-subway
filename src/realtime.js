@@ -11,6 +11,7 @@
 // Two protobuf roots are needed because gtfs-realtime-NYCT.proto and
 // gtfs-realtime-service-status.proto both claim extension number 1001 on FeedHeader.
 import protobuf from 'protobufjs';
+import { BUNDLE_TRIP_FEEDS, decodeBundle, haveParam } from './feed-bundle.js';
 
 const SITE = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
 // the store apps bundle the page but read the feeds from the live site's relay
@@ -20,6 +21,7 @@ export const TRIP_FEED_NAMES = ['gtfs', 'gtfs-ace', 'gtfs-bdfm', 'gtfs-g', 'gtfs
 export const TRIP_FEEDS = TRIP_FEED_NAMES.map((f) => BASE + f);
 export const ALERT_FEED = BASE + 'alerts';
 export const OUTAGE_FEED = BASE + 'ene';
+export const BUNDLE_URL = BASE + 'bundle';
 
 const PROTO_DIR = SITE + 'proto/';
 const EXT = (name) => '.transit_realtime.' + name;
@@ -51,17 +53,54 @@ async function fetchFeed(url, type) {
 
 const parentOf = (stopId) => stopId.replace(/[NS]$/, '');
 
-/** All trips across the seven subway feeds (no Staten Island). */
+/** All trips across the seven subway feeds (no Staten Island), one request per feed. */
 export async function fetchTrips() {
   const results = await Promise.allSettled(TRIP_FEEDS.map((u) => fetchFeed(u, nyctType)));
+  return tripsFromMessages(results.map((r) => (r.status === 'fulfilled' ? r.value : null)));
+}
+
+/**
+ * The live data in one request (`?feed=bundle`, src/feed-bundle.js): the seven trip feeds and the
+ * alerts, with only the feeds that changed since the last call. Feeds that did not change are not
+ * decoded again. Returns {trips, alerts}: trips as fetchTrips gives them, or null when no trip
+ * feed changed or failed since the last call (nothing to redraw); alerts as fetchAlerts gives
+ * them, or null when unchanged. Throws when the request fails.
+ */
+const live = new Map(); // feed name -> {ver, msg}
+let liveFailed = '';
+export async function fetchLive() {
+  const have = new Map([...live].map(([n, f]) => [n, f.ver]));
+  const url = BUNDLE_URL + (have.size ? '&have=' + encodeURIComponent(haveParam(have)) : '');
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`live data → HTTP ${res.status}`);
+  const got = new Set(), changed = new Set();
+  for (const { name, ver, bytes } of decodeBundle(new Uint8Array(await res.arrayBuffer()))) {
+    got.add(name);
+    if (!bytes) { if (!live.has(name)) got.delete(name); continue; } // "unchanged" for a copy we no longer have
+    const type = name === 'alerts' ? mercuryType : nyctType;
+    live.set(name, { ver, msg: type.toObject(type.decode(bytes), DECODE_OPTS) });
+    changed.add(name);
+  }
+  // a feed left out failed this time: it counts as failed, and its next copy is decoded afresh
+  for (const name of [...live.keys()]) if (!got.has(name)) live.delete(name);
+  const failed = BUNDLE_TRIP_FEEDS.filter((n) => !got.has(n)).join(',');
+  const tripsChanged = BUNDLE_TRIP_FEEDS.some((n) => changed.has(n)) || failed !== liveFailed;
+  liveFailed = failed;
+  return {
+    trips: tripsChanged ? tripsFromMessages(TRIP_FEED_NAMES.map((n) => live.get(n)?.msg || null)) : null,
+    alerts: changed.has('alerts') ? normalizeAlerts(live.get('alerts').msg) : null,
+  };
+}
+
+/** messages: one decoded FeedMessage (or null when that feed failed) per TRIP_FEED_NAMES entry. */
+export function tripsFromMessages(messages) {
   const trips = new Map();
   const errors = [];
   const feedTimes = {};
   let feedTime = 0, oldest = 0, newest = 0;
-  results.forEach((r, i) => {
+  messages.forEach((msg, i) => {
     const name = TRIP_FEED_NAMES[i];
-    if (r.status !== 'fulfilled') { errors.push(name); return; }
-    const msg = r.value;
+    if (!msg) { errors.push(name); return; }
     const ts = msg.header?.timestamp || 0;
     feedTimes[name] = ts;
     feedTime = Math.max(feedTime, ts);
