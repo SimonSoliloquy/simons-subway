@@ -1,5 +1,5 @@
-// Two-finger gestures on a phone: pinch zooms, both fingers the same way tilts, and the two can
-// happen together. Touch events arrive one finger at a time, so the tests feed them that way.
+// Two-finger gestures on a phone: pinch zooms, both fingers the same way tilts, and one gesture
+// does one or the other, never both. Touch events arrive one finger at a time, so the tests feed them that way.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTwoFinger, shared } from '../src/gestures.js';
@@ -41,7 +41,8 @@ test('tilt works with the fingers one above the other and a little uneven', () =
 test('a pinch zooms and does not tilt, even when only the thumb moves', () => {
   const r = run(start(A, B), A, B, 20, { x: 0, y: 0 }, { x: 0, y: 150 }); // one finger moves down
   assert.equal(r.tilt, 0);
-  assert.ok(r.zoom < 0.7, `zoom ${r.zoom}`); // fingers apart: closer in
+  // fingers apart: closer in (a thumb moving alone counts once it is clearly not a drag)
+  assert.ok(r.zoom < 0.8, `zoom ${r.zoom}`);
   const r2 = run(start(A, B), A, B, 20, { x: -60, y: 0 }, { x: 60, y: 0 });
   assert.equal(r2.tilt, 0);
   assert.equal(r2.pan, 0);
@@ -49,10 +50,20 @@ test('a pinch zooms and does not tilt, even when only the thumb moves', () => {
   assert.ok(r2.zoom > 100 / 220 && r2.zoom < 0.5, `zoom ${r2.zoom}`);
 });
 
-test('pinch and tilt together: zoom and tilt in one gesture', () => {
-  const r = run(start(A, B), A, B, 20, { x: -50, y: -120 }, { x: 50, y: -120 });
-  assert.ok(Math.abs(r.tilt + 120) < 1, `tilt ${r.tilt}`);
-  assert.ok(r.zoom > 0.5 && r.zoom < 0.56, `zoom ${r.zoom}`);
+test('a pinch that drifts up zooms only: no tilt in the same gesture', () => {
+  const r = run(start(A, B), A, B, 20, { x: -50, y: -40 }, { x: 50, y: -40 });
+  assert.equal(r.tilt, 0);
+  assert.ok(r.zoom < 0.6, `zoom ${r.zoom}`);
+});
+
+test('a tilt that later spreads the fingers keeps tilting and never zooms', () => {
+  const f = start(A, B);
+  const t = run(f, A, B, 10, { x: 0, y: -100 }, { x: 0, y: -100 });
+  const a2 = { x: A.x, y: A.y - 100 }, b2 = { x: B.x, y: B.y - 100 };
+  const z = run(f, a2, b2, 10, { x: -60, y: -40 }, { x: 60, y: -40 });
+  assert.ok(Math.abs(t.tilt + 100) < 1, `tilt ${t.tilt}`);
+  assert.equal(z.zoom, 1);
+  assert.ok(z.tilt < -30, `tilt ${z.tilt}`);
 });
 
 test('a quick drag tilts at full pace (40 px per event)', () => {
