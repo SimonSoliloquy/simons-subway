@@ -95,9 +95,9 @@ To bring it back in the store apps: build with `VITE_AR=on` and add the camera p
 
 ## Touch gestures
 
-One finger moves the map. Two fingers: pinch zooms toward the fingers, twist turns the map, and both
-fingers up or down tilts it (sideways moves it). One gesture zooms or tilts, never both: whichever
-starts first holds until the fingers lift (2026-12-11). Only movement both fingers share tilts, so a
+One finger moves the map. Two fingers, as in Google Earth, one thing per gesture: both fingers moving
+the same way tilts (up or down) or moves the map (sideways), a pinch zooms toward the fingers, and a
+twist turns the map. Whichever starts first holds until a finger lifts (2026-12-11). Only movement both fingers share tilts, so a
 pinch never tilts (`src/gestures.js`, tested in `test/gestures.test.mjs`).
 
 ## Rides
