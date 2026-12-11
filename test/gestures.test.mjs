@@ -1,5 +1,5 @@
-// Two-finger gestures on a phone, as in Google Earth: parallel drag tilts, pinch zooms, twist turns,
-// and one gesture does only one of them. Touch events arrive one finger at a time, so the tests feed them that way.
+// Two-finger gestures on a phone, as in Google Maps: parallel drag tilts on its own; pinch zooms and
+// twist turns, and those two can go together. Touch events arrive one finger at a time, so the tests feed them that way.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTwoFinger, shared } from '../src/gestures.js';
@@ -99,20 +99,32 @@ test('a sideways two-finger drag moves the map', () => {
   assert.equal(r.tilt, 0);
 });
 
-test('a twist does not zoom, and a pinch does not turn', () => {
+test('twist and pinch together: the map turns and zooms in one gesture', () => {
   const f = start(A, B), c = { x: 200, y: 400 };
-  let twist = 0, zoom = 1;
+  let twist = 0, zoom = 1, tilt = 0;
   for (let i = 1; i <= 30; i++) { // turn 30° while the fingers spread from 100 to 160 px
     const t = (i * Math.PI) / 180, rad = 50 + i;
     for (const [id, s] of [[1, -1], [2, 1]]) {
       const r = f.move(id, c.x + s * rad * Math.cos(t), c.y + s * rad * Math.sin(t));
-      if (r) { twist += r.twist; zoom *= r.zoom; }
+      if (r) { twist += r.twist; zoom *= r.zoom; tilt += r.tilt; }
     }
   }
-  assert.ok(twist === 0 || zoom === 1, `twist ${twist} zoom ${zoom}`);
+  assert.ok(twist > 0.4, `twist ${twist}`);
+  assert.ok(zoom < 0.75, `zoom ${zoom}`);
+  assert.equal(tilt, 0);
   const r = run(start(A, B), A, B, 20, { x: -60, y: 4 }, { x: 60, y: -4 }); // pinch, a little crooked
-  assert.equal(r.twist, 0);
+  assert.equal(r.twist, 0); // under the turn's dead zone
   assert.ok(r.zoom < 0.6);
+});
+
+test('a tilt never zooms or turns, even when the fingers then spread or twist', () => {
+  const f = start(A, B);
+  const t = run(f, A, B, 10, { x: 0, y: -100 }, { x: 0, y: -100 });
+  const a2 = { x: A.x, y: A.y - 100 }, b2 = { x: B.x, y: B.y - 100 };
+  const z = run(f, a2, b2, 10, { x: -40, y: -60 }, { x: 40, y: -20 });
+  assert.ok(Math.abs(t.tilt + 100) < 1);
+  assert.equal(z.zoom, 1);
+  assert.equal(z.twist, 0);
 });
 
 test('a quick parallel drag with the fingers side by side tilts, never twists', () => {

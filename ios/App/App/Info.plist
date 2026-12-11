@@ -37,8 +37,10 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Simon’s Subway uses your location only while you use the app, to find the station nearest to you. It never tracks you in the background, and your location stays on your phone.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Simon’s Subway uses your location, on your phone only, to find the station nearest to you and to place stations in the AR view.</string>
+	<string>Simon’s Subway uses your location only while you use the app, to find the station nearest to you. Your location stays on your phone.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Simon’s Subway uses the compass and motion sensors to line the AR view up with the street.</string>
 	<key>NSSupportsLiveActivities</key>

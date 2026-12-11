@@ -1,8 +1,7 @@
-// Two fingers on a phone, read the way Google Earth reads them, one thing per gesture
-// (Simon, 2026-12-11: "one at a time"):
-// - both fingers moving the same way (parallel) tilts the view up or down, and moves it sideways,
-// - pinch (fingers apart or together) zooms,
-// - twist turns the map.
+// Two fingers on a phone, read the way Google Maps reads them (Simon, 2026-12-11):
+// - both fingers moving the same way (parallel) tilts the view up or down, and moves it sideways;
+//   a tilt is a gesture of its own: no zoom or turn while tilting,
+// - pinch (fingers apart or together) zooms, and twist turns the map; these two go together.
 // Whichever starts first (past its dead zone) holds the gesture until a finger lifts.
 //
 // Only motion that both fingers share counts as a drag. Touch events report one finger at a time,
@@ -55,7 +54,7 @@ export function createTwoFinger({ twistDeadzone = TWIST_DEADZONE, zoomDeadzone =
       pts.set(id, { x, y });
       if (pts.size === 2) {
         const p = pair();
-        g = { start: p, last: p, mode: null, dragWait: { x: 0, y: 0 }, acc: new Map([...pts.keys()].map((k) => [k, { x: 0, y: 0 }])) };
+        g = { start: p, last: p, mode: null, dragWait: { x: 0, y: 0 }, zooming: false, turning: false, acc: new Map([...pts.keys()].map((k) => [k, { x: 0, y: 0 }])) };
         return true;
       }
       g = null; // three fingers: not ours
@@ -89,19 +88,25 @@ export function createTwoFinger({ twistDeadzone = TWIST_DEADZONE, zoomDeadzone =
       const keep = Math.max(carry, 1.5 * Math.hypot(ddx, ddy));
       mine.x = clamp(mine.x, keep); mine.y = clamp(mine.y, keep);
 
-      // one thing per gesture: the first past its dead zone holds it
+      // a tilt alone, or a pinch with its twist: the first past its dead zone holds the gesture
+      const st = g.mode === 'drag' ? null : settled();
+      const twisted = st && turn(st.ang - g.start.ang);
+      const spread = st && Math.abs(Math.log(st.dist / g.start.dist)) > zoomDeadzone;
+      const turned = st && Math.abs(twisted) > twistDeadzone;
       if (!g.mode) {
-        const st = settled();
         g.dragWait.x += sx; g.dragWait.y += sy;
-        const twisted = turn(st.ang - g.start.ang);
-        if (Math.abs(Math.log(st.dist / g.start.dist)) > zoomDeadzone) g.mode = 'zoom'; // counts from here
-        else if (Math.abs(twisted) > twistDeadzone) { g.mode = 'twist'; out.twist = twisted; }
+        if (spread || turned) g.mode = 'pinch';
         else if (Math.hypot(g.dragWait.x, g.dragWait.y) > tiltDeadzone) {
           g.mode = 'drag'; out.tilt = g.dragWait.y; out.pan = g.dragWait.x;
         }
-      } else if (g.mode === 'zoom') out.zoom = last.dist / p.dist;
-      else if (g.mode === 'twist') out.twist = turn(p.ang - last.ang);
-      else { out.tilt = sy; out.pan = sx; }
+      } else if (g.mode === 'drag') { out.tilt = sy; out.pan = sx; }
+      if (g.mode === 'pinch') {
+        // zoom counts from where its dead zone was crossed; the turn catches up when it starts
+        if (g.zooming) out.zoom = last.dist / p.dist;
+        else if (spread) g.zooming = true;
+        if (g.turning) out.twist = turn(p.ang - last.ang);
+        else if (turned) { g.turning = true; out.twist = twisted; }
+      }
 
       g.last = p;
       return out;

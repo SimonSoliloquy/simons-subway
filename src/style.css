@@ -16,6 +16,10 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+/* a map, not a document: a long press or a drag on the map never selects text (iOS turned
+   "Manhattan" blue) or opens the copy menu; typed fields stay editable */
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, select, [contenteditable] { -webkit-user-select: text; user-select: text; }
 #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
 .panel {
@@ -91,6 +95,11 @@ h3 { margin: 0; font-size: 16px; }
 #details td.b { width: 24px; }
 #details .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 2px; background: #efede7; color: #444; margin-right: 4px; }
 #details .tag.bad { background: var(--bad); color: #fff; }
+#details .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#details .chip { font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 12px; border: 1px solid var(--border); background: #f3f1ec; color: #333; cursor: pointer; }
+#details .chip.warn { background: #fdf3d8; border-color: #e9cf85; color: #5c4400; }
+#details .more { display: block; width: 100%; margin-top: 8px; padding: 8px; font: inherit; font-size: 13px; background: none; border: 0; border-top: 1px solid var(--border); color: var(--accent); cursor: pointer; }
+#details td.t b { font-weight: 700; }
 #details button.act { margin-top: 10px; background: #111; color: #fff; border: 0; border-radius: 0; padding: 6px 12px; font: inherit; font-weight: 700; cursor: pointer; }
 
 .alert { padding: 8px 0; border-top: 1px solid var(--border); }
@@ -104,11 +113,23 @@ h3 { margin: 0; font-size: 16px; }
 
 #labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
 .label {
-  position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 11px; font-weight: 500; color: #111;
-  text-shadow: 0 0 2px var(--land), 0 0 3px var(--land), 0 0 5px var(--land); will-change: transform; transform-origin: 0 50%;
+  position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 12px; font-weight: 700; color: #111;
+  /* a solid outline in the map colour, as on the printed map: lines and trains stop at the letters */
+  text-shadow:
+    -2px -2px 0 var(--land), 0 -2px 0 var(--land), 2px -2px 0 var(--land), 2px 0 0 var(--land),
+    2px 2px 0 var(--land), 0 2px 0 var(--land), -2px 2px 0 var(--land), -2px 0 0 var(--land),
+    -1px -2px 0 var(--land), 1px -2px 0 var(--land), -1px 2px 0 var(--land), 1px 2px 0 var(--land),
+    0 0 5px var(--land), 0 0 8px var(--land);
+  line-height: 15px; will-change: transform; transform-origin: 0 50%;
 }
+.labels-old .label { text-shadow: 0 0 2px var(--land), 0 0 3px var(--land), 0 0 5px var(--land); }
 .label.dim { color: #8a8c8e; }
-.label.minor { font-size: 10px; font-weight: 400; }
+.label.minor { font-size: 11px; font-weight: 600; color: #222; }
+/* phones: bigger names (main.js PHONE_LABELS measures them the same way) */
+@media (max-width: 760px) {
+  .label { font-size: 14px; line-height: 17px; }
+  .label.minor { font-size: 12.5px; }
+}
 /* accessible-stations map: accessible station names boxed, as on the MTA map */
 .label.acc { background: #fff; border: 1px solid #111; padding: 1px 4px; text-shadow: none; display: flex; align-items: center; gap: 3px; }
 .label .isa { width: 12px; height: 12px; }
