@@ -596,11 +596,11 @@ function buildMapStrands() {
     for (const { flat } of parts) fill(routeCov.get(k), flat);
   }
   for (const [k, strokes] of Object.entries(net.mapStrokes)) { strokeCov.set(k, new Set()); for (const pl of strokes) fill(strokeCov.get(k), pl); }
-  const tube = (run, route, sign = 0) => {
+  const tube = (run, route, sign = 0, min = 0.15) => {
     const flat = new Float32Array(run.flat()), cum = new Float32Array(run.length);
     for (let i = 1; i < run.length; i++) cum[i] = cum[i - 1] + Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]);
     // (a printed stroke is already where it is drawn: no sideways slot)
-    return cum[cum.length - 1] > 0.15 ? trunkTube({ pts: flat, cum }, 0, run.length - 1, sign, route) : null;
+    return cum[cum.length - 1] > min ? trunkTube({ pts: flat, cum }, 0, run.length - 1, sign, route) : null;
   };
   const dense = (pl) => {
     const pts = [];
@@ -625,7 +625,7 @@ function buildMapStrands() {
     if (!k || !sc) continue;
     for (const { flat } of parts) {
       const pts = []; for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
-      for (const run of runs(pts, ([x, z]) => !near(sc, x, z, 3))) add(route, tube(run, route, 1));
+      for (const run of runs(pts, ([x, z]) => !near(sc, x, z, 3))) add(route, tube(run, route, 1, 0.5)); // (short leftovers are specks at crossings)
     }
   }
   // the day groups now hold these instead of the routes' own track
@@ -840,6 +840,11 @@ function onStroke(n) {
   if (best && bd < 0.3 && Math.hypot(best[0] - n.bx, best[1] - n.bz) < 0.5) n.onStroke = best;
   return n.onStroke;
 }
+function inPill(n, pl, r) {
+  const ux = Math.cos(pl[2]), uz = Math.sin(pl[2]), dx = n.x - pl[0], dz = n.z - pl[1];
+  const along = Math.abs(dx * ux + dz * uz), across = Math.abs(-dx * uz + dz * ux);
+  return along <= pl[3] / 2 + r && across <= r * 2.5 + 0.03;
+}
 function layoutStations() {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   // flat as printed (Simon, 2026-12-12: the ovals "are not flat"): the symbols are drawn in order
@@ -916,6 +921,14 @@ function layoutStations() {
     if (A.white !== B.white || find(a) === find(b)) continue;
     const reach = r * 2 * (A.white ? kExpress : kLocal) + r * 0.6;
     if (Math.hypot(B.x - A.x, B.z - A.z) < reach) up0[find(a)] = find(b);
+  }
+  // symbols of a complex that one printed oval covers are one oval (Atlantic Av's long one across the
+  // 2·3·4·5 and B·Q lines)
+  for (const [a, b] of nodeList.pairs) {
+    const A = nodeList[a], B = nodeList[b];
+    if (A.white !== B.white || find(a) === find(b)) continue;
+    const pl = officialPill((A.x + B.x) / 2, (A.z + B.z) / 2);
+    if (pl && inPill(A, pl, r) && inPill(B, pl, r)) up0[find(a)] = find(b);
   }
   const groups = new Map();
   nodeList.forEach((n, i) => { const g = find(i); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(n); });
@@ -1208,14 +1221,17 @@ function updateLabels() {
     // names are full strength or not shown: never half faded (Simon: no greying out)
     const alpha = borough ? Math.min(1, Math.max(0, (dist - 4) / 6)) : dist < range ? 1 : 0;
     if (_v.z > 1 || alpha <= 0 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { l.why = "view"; showLabel(l, false); continue; }
-    const sx = ((_v.x + 1) / 2) * innerWidth, sy = ((1 - _v.y) / 2) * innerHeight;
+    let sx = ((_v.x + 1) / 2) * innerWidth; const sy = ((1 - _v.y) / 2) * innerHeight;
     if (borough) {
       // over open ground only, as printed: not over station names or symbols
       const bw = l.bw || (l.bw = el.offsetWidth || borough.name.length * 15), bh = 30;
+      // kept whole on screen (it is a name for the whole borough: nudged in from the edge)
+      sx = Math.min(Math.max(sx, bw / 2 + 4), innerWidth - bw / 2 - 4);
       const x0 = sx - bw / 2, y0 = sy - bh / 2, x1 = x0 + bw, y1 = y0 + bh;
       let dots = 0;
       for (const [dx, dy] of dotScreen) if (dx > x0 && dx < x1 && dy > y0 && dy < y1) dots++;
-      if (dots > 3 || placedLabels.some((q) => x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1])) { showLabel(l, false); continue; }
+      // (zoomed out the map prints them across its lines, as here; closer in, over open ground only)
+      if ((dots > 3 && (state.wpp || 0) < 0.04) || placedLabels.some((q) => x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1])) { showLabel(l, false); continue; }
       placedLabels.push([x0, y0, x1, y1]);
       showLabel(l, true);
       el.style.opacity = alpha;
