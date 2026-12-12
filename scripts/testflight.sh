@@ -6,6 +6,20 @@ set -e
 cd "$(dirname "$0")/.."
 : "${ASC_KEY_ID:?set ASC_KEY_ID}" "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}"
 KEY="$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
+# Apple's own rule set first (Simon, 2026-12-12: never send a build at odds with what App Store
+# Connect has emailed about). Every "issues" email so far and how each is checked here:
+#   ITMS-90725 (builds 1-13): built with the iOS 26.5 SDK; from April 2027 uploads need the iOS 27
+#     SDK (Xcode 27 or later). Refused below unless ALLOW_OLD_SDK=1 is set on purpose.
+#   ITMS-90683 (builds 1-3): no NSLocationAlwaysAndWhenInUseUsageDescription. Checked below.
+# After every upload: read App Store Connect's email for the build before calling it done.
+SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+if [ "${SDK%%.*}" -lt 27 ] && [ "$ALLOW_OLD_SDK" != 1 ]; then
+  echo "refused: iOS SDK $SDK; Apple's ITMS-90725 needs the iOS 27 SDK (Xcode 27). Install Xcode 27, or set ALLOW_OLD_SDK=1 knowingly." >&2
+  exit 2
+fi
+for k in NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription NSMotionUsageDescription ITSAppUsesNonExemptEncryption; do
+  /usr/libexec/PlistBuddy -c "Print :$k" ios/App/App/Info.plist > /dev/null 2>&1 || { echo "refused: Info.plist lacks $k (ITMS-90683)" >&2; exit 2; }
+done
 BUILD=$(grep -m1 'CURRENT_PROJECT_VERSION = ' ios/App/App.xcodeproj/project.pbxproj | tr -dc 0-9)
 ARCHIVE="release/apple/SimonsSubway-1.0-$BUILD.xcarchive"
 PATH="/usr/local/bin:$PATH" npm run build:app > release/apple/web-build.log 2>&1
