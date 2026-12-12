@@ -2,7 +2,8 @@
 // Shared by the Cloudflare relay (cf/worker.js), the Vercel / dev-server relay (api/mta.js) and the
 // page (src/realtime.js), so all three speak the same format.
 //
-// The page polls every 5 s (Simon, 2026-12-11), so the bundle sends only what changed: the page
+// The page asks once per MTA publish (about every 10 s, see "When to fetch again" below), and the
+// bundle sends only what changed: the page
 // says which version of each feed it has (`?feed=bundle&have=gtfs:1a2b3c4d,...`) and a feed whose
 // bytes are the same comes back as "unchanged", with no bytes. A version is the first 8 hex digits
 // of the feed's SHA-1, worked out once when the relay fetches it from the MTA.
@@ -67,6 +68,74 @@ export function decodeBundle(buf) {
     out.push({ name, ver, bytes });
   }
   return out;
+}
+
+// ---- When to fetch again ----
+// The MTA publishes every trip feed on one 10 s grid (header times ending in 0), and a new copy can
+// be read 0.2-0.7 s after its header time (measured 2026-12-11). So a copy is kept until 1 s after
+// the next publish, and the page is told how long that is (`X-Feed-Next`, in ms, relative to the
+// response so the phone's clock does not matter). That puts the map within about 1-2 s of each
+// publish with one request per publish, where a fixed 5 s poll was up to 10 s behind with two.
+export const PUBLISH_MS = 10_000;
+export const PUBLISH_LAG_MS = 1_000; // after the header time before the new copy is surely out
+export const RETRY_MS = 1_500; // the MTA was late: look again this soon
+const RECENT_MS = 15_000; // a feed older than this has stalled and does not set the pace
+
+/** The FeedHeader timestamp (s) of GTFS-realtime bytes, read without a protobuf library; 0 if none. */
+export function feedHeaderTime(b) {
+  let o = 0;
+  const varint = () => {
+    let r = 0, s = 1, x;
+    do { if (o >= b.length) throw new Error('cut short'); x = b[o++]; r += (x & 127) * s; s *= 128; } while (x & 128);
+    return r;
+  };
+  const skip = (wire) => {
+    if (wire === 0) varint();
+    else if (wire === 2) { const n = varint(); o += n; }
+    else if (wire === 1) o += 8;
+    else if (wire === 5) o += 4;
+    else throw new Error('bad wire type');
+  };
+  try {
+    while (o < b.length) {
+      const key = varint();
+      if (key >>> 3 !== 1 || (key & 7) !== 2) { skip(key & 7); continue; }
+      const end = o + varint(); // FeedMessage.header
+      while (o < end) {
+        const k = varint();
+        if (k >>> 3 === 3 && (k & 7) === 0) return varint(); // FeedHeader.timestamp
+        skip(k & 7);
+      }
+      return 0;
+    }
+  } catch { /* not a feed */ }
+  return 0;
+}
+
+/** Until when (ms) a trip-feed copy with header time ts (s), fetched at now (ms), is current. */
+export function freshUntil(ts, now) {
+  if (!ts) return now + RETRY_MS;
+  return Math.max(ts * 1000 + PUBLISH_MS + PUBLISH_LAG_MS, now + RETRY_MS);
+}
+
+/**
+ * ms until the page should ask again, from the trip feeds it was just sent ([{ts, fresh}]): the
+ * soonest of their next copies, leaving out feeds that have stalled. null when none is current.
+ */
+export function nextFetchIn(feeds, now) {
+  let next = Infinity;
+  for (const f of feeds) if (f.ts && now - f.ts * 1000 <= RECENT_MS) next = Math.min(next, f.fresh - now);
+  return Number.isFinite(next) ? Math.max(0, Math.round(next)) : null;
+}
+
+/**
+ * The page's wait (ms, from the start of its fetch) before the next one: nextIn (the relay's
+ * X-Feed-Next) after the reply came in tookMs later, spread over 0.4 s so phones do not all reach
+ * the relay at once, never under 1.5 s nor over 15 s. fallback when the relay did not say.
+ */
+export function planLiveGap(nextIn, tookMs, fallback, jitter = Math.random() * 400) {
+  if (nextIn == null || !Number.isFinite(nextIn)) return fallback;
+  return Math.round(tookMs + Math.min(15_000, Math.max(RETRY_MS, nextIn + jitter)));
 }
 
 /**

@@ -14,8 +14,33 @@ function erf(x) { // Abramowitz-Stegun 7.1.26, |error| < 1.5e-7
   const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
   return x >= 0 ? y : -y;
 }
+// ---------- laid out like the official map ----------
+// public/data/warp.json (scripts/build_warp.py): a thin-plate spline through every station's place on
+// the MTA's official map, so the app is laid out as the map is (not to scale). When it is missing,
+// the radial magnification below is used instead.
+let WARP = null;
+function warp(x, z) {
+  const { ax, az, wx, wz, a } = WARP;
+  let X = a[0] + a[2] * x + a[4] * z, Z = a[1] + a[3] * x + a[5] * z;
+  for (let i = 0; i < ax.length; i++) {
+    const dx = x - ax[i], dz = z - az[i], r2 = dx * dx + dz * dz;
+    if (r2 > 0) { const u = 0.5 * r2 * Math.log(r2); X += wx[i] * u; Z += wz[i] * u; }
+  }
+  return [X, Z];
+}
+function setWarp(w) {
+  if (!w?.anchors?.length) return;
+  WARP = {
+    ax: Float64Array.from(w.anchors, (p) => p[0]), az: Float64Array.from(w.anchors, (p) => p[1]),
+    wx: Float64Array.from(w.w, (p) => p[0]), wz: Float64Array.from(w.w, (p) => p[1]),
+    a: [w.a[0][0], w.a[0][1], w.a[1][0], w.a[1][1], w.a[2][0], w.a[2][1]],
+  };
+}
+// local enlargement (map km per true km) at the stations, for honest speeds
+let scaleAt = [];
 /** Map a true (km) position to its schematic position. */
 export function distort(x, z) {
+  if (WARP) return warp(x, z);
   const dx = x - CORE.x, dz = z - CORE.z, r = Math.hypot(dx, dz);
   if (r < 1e-9) return [x, z];
   const k = (r + MAG_A * MAG_S * SQRT_PI_2 * erf(r / MAG_S)) / r; // ∫ m(r) dr / r
@@ -23,13 +48,18 @@ export function distort(x, z) {
 }
 /** Local magnification along the track at a schematic position (for honest speeds). */
 export function mapScale(x, z) {
+  if (WARP && scaleAt.length) {
+    let best = scaleAt[0], bd = Infinity;
+    for (const p of scaleAt) { const d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < bd) { bd = d; best = p; } }
+    return best[2];
+  }
   // invert roughly: the schematic radius is at least the true radius, so search outward
   const dx = x - CORE.x, dz = z - CORE.z, R = Math.hypot(dx, dz);
   let lo = 0, hi = R;
   for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; const [px, pz] = distort(CORE.x + m, CORE.z); if (px - CORE.x < R) lo = m; else hi = m; }
   return 1 + MAG_A * Math.exp(-((lo / MAG_S) ** 2));
 }
-export const MAX_MAG = 1 + MAG_A;
+export let MAX_MAG = 1 + MAG_A;
 const distortFlat = (flat) => {
   const out = new Float32Array(flat.length);
   for (let i = 0; i < flat.length; i += 2) { const [x, z] = distort(flat[i], flat[i + 1]); out[i] = x; out[i + 1] = z; }
@@ -227,6 +257,188 @@ function mapShapes(shapes, patterns, stations, routes) {
     }
   }
 }
+// ---------- onto the map's own lines ----------
+// public/data/maplines.json (scripts/build_warp.py): the official map's coloured strokes in world km,
+// by colour. Between each pair of a pattern's stops the track is redrawn along the map's own line of
+// its colour, from one station's symbol to the next (shortest way along the strokes), so the lines
+// run exactly as printed, side by side in parallel bundles. The vertex count of each stretch stays
+// the same (stop indices stay valid); a stretch with no way along the map's line keeps its track.
+const colourKey = (route) => (['GS', 'FS', 'H'].includes(route) ? 'S' : route === 'SI' ? null : route[0]);
+const JOIN = 0.12, GAP = 0.6; // km: stroke ends this close to another stroke of the same colour are joined
+function strokeGraph(polys) {
+  const xs = [], zs = [], adj = [], strokeOf = [];
+  let stroke = 0;
+  const add = (x, z) => { xs.push(x); zs.push(z); adj.push([]); strokeOf.push(stroke); return xs.length - 1; };
+  const link = (a, b, cost = 1) => { const d = Math.hypot(xs[a] - xs[b], zs[a] - zs[b]) * cost; adj[a].push([b, d]); adj[b].push([a, d]); };
+  const ends = [];
+  const STEP = 0.04; // km: long straight strokes get points along them, so a station finds its place
+  for (const p of polys) {
+    let prev = -1, first = -1;
+    for (let i = 0; i < p.length; i += 2) {
+      if (prev >= 0) {
+        const n = Math.ceil(Math.hypot(p[i] - xs[prev], p[i + 1] - zs[prev]) / STEP);
+        const [x0, z0] = [xs[prev], zs[prev]];
+        for (let j = 1; j < n; j++) { const v = add(x0 + ((p[i] - x0) * j) / n, z0 + ((p[i + 1] - z0) * j) / n); link(prev, v); prev = v; }
+      }
+      const v = add(p[i], p[i + 1]);
+      if (prev >= 0) link(prev, v); else first = v;
+      prev = v;
+    }
+    ends.push(first, prev);
+    stroke++;
+  }
+  // a grid of the vertices, for nearest-vertex lookups
+  const CELL = 0.25, grid = new Map();
+  for (let v = 0; v < xs.length; v++) { const k = Math.floor(xs[v] / CELL) + ',' + Math.floor(zs[v] / CELL); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(v); }
+  const near = (x, z, r) => { const out = [], n = Math.ceil(r / CELL), cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) out.push(...(grid.get(cx + i + ',' + (cz + j)) || [])); return out; };
+  // join stroke ends to the nearest vertex of the same colour nearby (branches, breaks in the drawing)
+  for (const e of ends) {
+    let best = -1, bd = JOIN;
+    for (const v of near(xs[e], zs[e], JOIN)) {
+      if (v === e || Math.abs(v - e) < 3) continue;
+      const d = Math.hypot(xs[v] - xs[e], zs[v] - zs[e]);
+      if (d < bd && !adj[e].some(([w]) => w === v)) { bd = d; best = v; }
+    }
+    if (best >= 0) link(e, best);
+    // the map breaks a line under a big station symbol or where lines cross: a jump across such a
+    // gap to the nearest point of each other stroke nearby, dearer than the line itself
+    const nearestOn = new Map();
+    for (const v of near(xs[e], zs[e], GAP)) {
+      if (strokeOf[v] === strokeOf[e]) continue;
+      const d = Math.hypot(xs[v] - xs[e], zs[v] - zs[e]);
+      if (d < GAP && d < (nearestOn.get(strokeOf[v])?.[1] ?? Infinity)) nearestOn.set(strokeOf[v], [v, d]);
+    }
+    for (const [v] of nearestOn.values()) link(e, v, 4);
+  }
+  return { xs, zs, adj, near, strokeOf };
+}
+/** The nearest vertex of each stroke within r km (parallel strokes of one colour: the F and M lanes). */
+function nearestPerStroke(g, x, z, r) {
+  const best = new Map();
+  for (const v of g.near(x, z, r)) {
+    const d = Math.hypot(g.xs[v] - x, g.zs[v] - z);
+    if (d < r && d < (best.get(g.strokeOf[v])?.[1] ?? Infinity)) best.set(g.strokeOf[v], [v, d]);
+  }
+  return [...best.values()];
+}
+function nearestVertex(g, x, z, r = 1) {
+  let best = -1, bd = Infinity;
+  for (const v of g.near(x, z, r)) { const d = (g.xs[v] - x) ** 2 + (g.zs[v] - z) ** 2; if (d < bd) { bd = d; best = v; } }
+  return [best, Math.sqrt(bd)];
+}
+/** Shortest way along the strokes from vertex a to b (Dijkstra, given up past `limit` km). */
+function strokePath(g, a, b, limit) {
+  const dist = new Map([[a, 0]]), prev = new Map(), heap = [[0, a]];
+  const push = (e) => { heap.push(e); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  while (heap.length) {
+    const [d, v] = pop();
+    if (d > (dist.get(v) ?? Infinity)) continue;
+    if (v === b) break;
+    if (d > limit) return null;
+    for (const [w, l] of g.adj[v]) { const nd = d + l; if (nd < (dist.get(w) ?? Infinity)) { dist.set(w, nd); prev.set(w, v); push([nd, w]); } }
+  }
+  if (!dist.has(b)) return null;
+  const path = [b];
+  while (path[path.length - 1] !== a) path.push(prev.get(path[path.length - 1]));
+  path.reverse();
+  path.cost = dist.get(b);
+  return path;
+}
+const keyFor = (route, graphs) => { const k = colourKey(route); return (k && [...graphs.keys()].find((g) => g.includes(k))) || null; };
+/** Every station onto the map's line of its colours (the middle of them, for one on several side by
+ * side), so its symbol sits on the line as printed. Stations the map's labels didn't pin down exactly
+ * are only where the warp puts them, which can be off the line. */
+function snapStations(stations, stationXY, graphs) {
+  for (const st of stations.values()) {
+    const keys = [...new Set(st.routes.map((r) => keyFor(r, graphs)).filter(Boolean))];
+    const hits = keys.map((k) => nearestVertex(graphs.get(k), st.x, st.z, 2)).map(([v, d], i) => (v >= 0 && d < 2 ? [graphs.get(keys[i]).xs[v], graphs.get(keys[i]).zs[v], d] : null)).filter(Boolean);
+    if (!hits.length) continue;
+    // lines of one station far apart on the map (a big hub drawn spread out): only the nearest
+    const near = hits.filter((h) => Math.hypot(h[0] - hits[0][0], h[1] - hits[0][1]) < 0.5);
+    const use = near.length === hits.length ? hits : [hits.reduce((a, b) => (b[2] < a[2] ? b : a))];
+    st.x = use.reduce((a, h) => a + h[0], 0) / use.length;
+    st.z = use.reduce((a, h) => a + h[1], 0) / use.length;
+    stationXY.set(st.id, [st.x, st.z]);
+  }
+}
+function snapToMapLines(shapes, patterns, stations, lines, stationXY) {
+  const graphs = new Map(Object.entries(lines).map(([k, polys]) => [k, strokeGraph(polys)]));
+  snapStations(stations, stationXY, graphs);
+  const vertexOf = new Map(); // station id + colour -> stroke vertex (its symbol sits on the line)
+  const done = new Map(), misses = [], pairPath = new Map(), offColour = [], laid = new Map();
+  // the patterns with the most stops first: they set each stretch of their shape
+  const END_TOL = 0.6; // km from a station to the line it stops on (the far side of a 4-line bundle)
+  for (const [route, sid, stops, idx] of [...patterns].sort((p, q) => q[2].length - p[2].length)) {
+    const own = keyFor(route, graphs), pts = shapes.get(sid);
+    if (!pts) continue;
+    // its own colour first; then another's (the 4 at night on the 3's track, the 5 on the 2's)
+    const order = [own, ...[...graphs.keys()].filter((k) => k !== own)].filter(Boolean);
+    let lastStroke = -1, lastG = null; // a line stays on the stroke it is on (the F and M lanes of Queens Blvd)
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const ia = idx[k], ib = idx[k + 1], key = sid + ':' + ia + ':' + ib;
+      if (ib <= ia) continue;
+      if (done.has(key)) { lastStroke = done.get(key); continue; }
+      // a shape shared by a local and an express pattern: the local (more stops) laid it already
+      if (!laid.has(sid)) laid.set(sid, new Uint8Array(pts.length / 2));
+      const lay = laid.get(sid);
+      let already = false;
+      for (let v = ia + 1; v < ib; v++) if (lay[v]) { already = true; break; }
+      if (already) { done.set(key, -1); continue; }
+      let g = null, path = null, why = 'far';
+      // after its own colour, the colours of lines that stop at both stations (a D rerouted over the
+      // Sea Beach line runs on the yellow N line)
+      const servedBy = (id) => new Set((stations.get(id)?.allRoutes || []).map((r) => keyFor(r, graphs)).filter(Boolean));
+      const [sa, sb] = [servedBy(stops[k]), servedBy(stops[k + 1])];
+      const tryOrder = [own, ...order.filter((gk) => gk !== own && sa.has(gk) && sb.has(gk)), ...order.filter((gk) => gk !== own && !(sa.has(gk) && sb.has(gk)))].filter(Boolean);
+      for (const gk of tryOrder) {
+        const gg = graphs.get(gk);
+        // the two directions between two stations share one way (no lens of two strands)
+        const pairKey = gk + '|' + [stops[k], stops[k + 1]].sort().join('|');
+        const known = pairPath.get(pairKey);
+        if (known) {
+          const kp = known.from === stops[k] ? known.path : [...known.path].reverse();
+          // (only if it starts on the lane this line is on: otherwise it would jump lanes at the station)
+          if (lastStroke < 0 || gg !== lastG || gg.strokeOf[kp[0]] === lastStroke) { path = kp; g = gg; break; }
+        }
+        const ends = [stops[k], stops[k + 1]].map((id) => {
+          const ck = id + '|' + gk;
+          if (!vertexOf.has(ck)) { const st = stations.get(id) || (stationXY.has(id) && { x: stationXY.get(id)[0], z: stationXY.get(id)[1] }); vertexOf.set(ck, st ? nearestPerStroke(gg, st.x, st.z, END_TOL) : []); }
+          return vertexOf.get(ck);
+        });
+        if (ends.some((c) => !c.length)) continue; // a station not on this line
+        // the best way between any stroke at one end and any at the other
+        let bestCost = Infinity;
+        for (const [va, da] of ends[0]) for (const [vb, db] of ends[1]) {
+          const straight = Math.hypot(gg.xs[va] - gg.xs[vb], gg.zs[va] - gg.zs[vb]);
+          const p = strokePath(gg, va, vb, 3 * straight + 0.3);
+          const change = gg === lastG && lastStroke >= 0 && gg.strokeOf[va] !== lastStroke ? 3 : 0;
+          const cost = p && p.cost + 4 * (da + db) + change;
+          if (p && cost < bestCost) { bestCost = cost; path = p; }
+        }
+        if (path) { g = gg; if (!known) pairPath.set(pairKey, { from: stops[k], path }); if (gk !== own) offColour.push([route, sid, stops[k], stops[k + 1], gk]); break; }
+        why = 'nopath';
+      }
+      if (!path) { misses.push([route, stops[k], stops[k + 1], why]); done.set(key, -1); lastStroke = -1; continue; }
+      lastStroke = g.strokeOf[path[path.length - 1]]; lastG = g;
+      for (let v = ia; v <= ib; v++) lay[v] = 1;
+      done.set(key, lastStroke);
+      // lay the stretch's vertices evenly along the way
+      const px = path.map((v) => g.xs[v]), pz = path.map((v) => g.zs[v]), cum = [0];
+      for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + Math.hypot(px[i] - px[i - 1], pz[i] - pz[i - 1]));
+      const total = cum[cum.length - 1], n = ib - ia;
+      let j = 0;
+      for (let i = 0; i <= n; i++) {
+        const want = n ? (total * i) / n : 0;
+        while (j + 1 < cum.length - 1 && cum[j + 1] < want) j++;
+        const seg = cum[j + 1] - cum[j] || 1, t = Math.min(1, Math.max(0, (want - cum[j]) / seg));
+        pts[2 * (ia + i)] = px[j] + (px[Math.min(j + 1, px.length - 1)] - px[j]) * t;
+        pts[2 * (ia + i) + 1] = pz[j] + (pz[Math.min(j + 1, pz.length - 1)] - pz[j]) * t;
+      }
+    }
+  }
+  return { misses, offColour };
+}
 // Where the GTFS track of one line crosses or runs on top of another's but the MTA map draws them
 // side by side. `near`: one station, or two (the stretch between them); `within` km of it.
 const SHARED_TRACK = [
@@ -288,10 +500,25 @@ function snapOnto(pts, i0, i1, target, pats) {
 
 export async function loadNetwork() {
   const base = import.meta.env?.BASE_URL ?? '/';
-  const [net, ground] = await Promise.all([
+  const [net, ground, mapLabels, warpData, mapLines] = await Promise.all([
     fetch(base + 'data/subway.json').then((r) => r.json()),
     fetch(base + 'data/ground.json').then((r) => r.json()),
+    // station symbols and name placement copied from the MTA's official map (scripts/build_map_labels.py)
+    fetch(base + 'data/maplabels.json').then((r) => r.json()).catch(() => null),
+    fetch(base + 'data/warp.json').then((r) => r.json()).catch(() => null),
+    fetch(base + 'data/maplines.json').then((r) => r.json()).catch(() => null),
   ]);
+  setWarp(warpData);
+  if (WARP) {
+    // how much the map enlarges around each station (square root of the area scale)
+    scaleAt = Object.values(net.stations).map(([, x, z]) => {
+      const h = 0.05, [x0, z0] = warp(x - h, z), [x1, z1] = warp(x + h, z), [x2, z2] = warp(x, z - h), [x3, z3] = warp(x, z + h);
+      const det = ((x1 - x0) * (z3 - z2) - (z1 - z0) * (x3 - x2)) / (4 * h * h);
+      const [sx, sz] = warp(x, z);
+      return [sx, sz, Math.sqrt(Math.abs(det)) || 1];
+    });
+    MAX_MAG = Math.max(1, ...scaleAt.map((p) => p[2]).sort((p, q) => p - q).slice(-20, -5));
+  }
 
   // schematic position of every station in the data, including ones no route serves on the map
   // (a rerouted train can still stop there)
@@ -300,9 +527,27 @@ export async function loadNetwork() {
   const complexOf = new Map(Object.entries(net.stations).map(([id, s]) => [id, s[4]]));
 
   const stations = new Map();
-  for (const [id, [name, x, z, routes, complex, nightRoutes, ada, adaNorth, adaSouth, adaNotes]] of Object.entries(net.stations)) {
+  for (const [id, [name, x, z, routes, complex, nightRoutes, ada, adaNorth, adaSouth, adaNotes, dirN, dirS, dayRoutes]] of Object.entries(net.stations)) {
     // stations with no routes (e.g. Staten Island Railway, not part of this map) are dropped
-    if (routes.length) stations.set(id, { id, name, ...((([x2, z2]) => ({ x: x2, z: z2 }))(distort(x, z))), gx: x, gz: z, routes, complex, nightRoutes: nightRoutes || [], ada: ada || 0, adaNorth: adaNorth || 0, adaSouth: adaSouth || 0, adaNotes: adaNotes || '' });
+    // the day map shows the lines that stop here on weekdays, as the MTA lists them (as on its own
+    // map): late-night-only stops (the 4 at Nostrand Av, the N at 45 St) are left off
+    const day = new Set(dayRoutes || []);
+    const weekday = day.size ? routes.filter((r) => day.has(r.replace(/X$/, '')) || (day.has('S') && net.routes[r]?.short === 'S')) : routes;
+    if (routes.length) stations.set(id, { id, name, ...((([x2, z2]) => ({ x: x2, z: z2 }))(distort(x, z))), gx: x, gz: z, routes: weekday.length ? weekday : routes, allRoutes: routes, complex, nightRoutes: nightRoutes || [], ada: ada || 0, adaNorth: adaNorth || 0, adaSouth: adaSouth || 0, adaNotes: adaNotes || '', dirLabel: { N: dirN || '', S: dirS || '' } });
+  }
+  // as drawn on the official map: symbol type, and the name's lines and place (as a direction on
+  // our map, which is stretched differently)
+  net.mapLabels = new Map();
+  for (const [id, r] of Object.entries(mapLabels?.stations || {})) {
+    const st = stations.get(id);
+    if (!st) continue;
+    const rec = { ...r };
+    if (r.dx !== undefined) {
+      const e = 0.02, len = Math.hypot(r.dx, r.dz) || 1, [ax, az] = distort(st.gx + (r.dx / len) * e, st.gz + (r.dz / len) * e);
+      const ux = ax - st.x, uz = az - st.z, ul = Math.hypot(ux, uz) || 1;
+      rec.ux = ux / ul; rec.uz = uz / ul;
+    }
+    net.mapLabels.set(id, rec);
   }
   // station complexes: one "station" on the map, possibly several GTFS parent stations
   const complexes = new Map();
@@ -333,6 +578,10 @@ export async function loadNetwork() {
   // terminals); this may splice vertices, so it updates the patterns' stop indices to match
   const bentShapes = new Map(Object.entries(net.shapes).map(([id, raw]) => [id, Array.from(distortFlat(raw))]));
   mapShapes(bentShapes, net.patterns, stations, net.routes);
+  // the track drawn as the MTA map draws its lines: every vertex onto the map's own line of its colour
+  const snapped = WARP && mapLines?.lines ? snapToMapLines(bentShapes, net.patterns, stations, mapLines.lines, stationXY) : false;
+  // the thin rings the map draws round its big transfer complexes (only those round two or more stations)
+  if (snapped) snapped.rings = (mapLines.rings || []).filter(([x, z, r]) => [...stations.values()].filter((st) => Math.hypot(st.x - x, st.z - z) < r * 1.15).length >= 2);
 
   // cumulative arc length per shape, for interpolation
   const shapes = new Map();
@@ -369,7 +618,7 @@ export async function loadNetwork() {
   return {
     origin: net.origin, routes: net.routes, lines: net.lines, nightLines: net.nightLines || {},
     elevators: net.elevators || {}, meta: net.meta || {},
-    stations, complexes, shapes, patterns, byRoute, ground, stationXY, complexOf,
+    stations, complexes, shapes, patterns, byRoute, ground, stationXY, complexOf, mapLabels: net.mapLabels, mapLines: snapped,
   };
 }
 

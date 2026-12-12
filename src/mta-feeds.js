@@ -1,6 +1,8 @@
 // The MTA feeds the relay serves: feed name -> upstream path, content type, seconds a response
 // may be reused. Shared by api/mta.js (Vercel, dev server) and cf/worker.js (Cloudflare).
-const trips = (name) => ({ path: 'nyct-v2%2F' + name, type: 'application/x-protobuf', ttl: 5 }); // 5 s: the map refreshes every 5 s (Simon, 2026-12-11)
+// Trip feeds: ttl is only the fallback. The relays keep a copy until just after the MTA's next
+// 10 s publish (freshUntil in src/feed-bundle.js).
+const trips = (name) => ({ path: 'nyct-v2%2F' + name, type: 'application/x-protobuf', ttl: 5, trips: true });
 
 export const FEEDS = {
   gtfs: trips('gtfs'),

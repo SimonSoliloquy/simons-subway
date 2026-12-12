@@ -60,10 +60,26 @@ def polys_of(geom):
     return []
 
 
-def convert(polys, tol, min_area, hole_area=0.005):
+# The app lays the city out like the MTA map, which widens Manhattan about three times
+# (scripts/build_warp.py): piers and other slivers of land narrower than 2 * PIER km would be stretched
+# into streaks, so the shoreline is smoothed of them (an opening: shrink, then grow back).
+PIER = 0.05
+
+
+def opened(rings):
+    from shapely.geometry import Polygon
+    g = Polygon(rings[0], rings[1:]).buffer(0).buffer(-PIER, join_style=2).buffer(PIER, join_style=2)
+    parts = [g] if g.geom_type == "Polygon" else list(getattr(g, "geoms", []))
+    return [[list(p.exterior.coords)] + [list(h.coords) for h in p.interiors] for p in parts if not p.is_empty]
+
+
+def convert(polys, tol, min_area, hole_area=0.005, open_land=False):
     out = []
-    for poly in polys:
-        rings = [simplify([proj(*c[:2]) for c in ring], tol) for ring in poly]
+    projected = [[[proj(*c[:2]) for c in ring] for ring in poly] for poly in polys]
+    if open_land:
+        projected = [q for poly in projected if len(poly[0]) >= 4 for q in opened(poly)]
+    for poly in projected:
+        rings = [simplify(ring, tol) for ring in poly]
         if len(rings[0]) < 4 or area(rings[0]) < min_area:
             continue
         rings = [rings[0]] + [r for r in rings[1:] if len(r) >= 4 and area(r) > hole_area]
@@ -78,7 +94,7 @@ def centroid(flat):
 
 land, labels = [], []
 for f in json.load(open(os.path.join(RAW, "boroughs.geojson")))["features"]:
-    polys = convert(polys_of(f["geometry"]), 0.012, 0.02)
+    polys = convert(polys_of(f["geometry"]), 0.012, 0.02, open_land=True)
     land += polys
     big = max(polys, key=lambda p: area(list(zip(p[0][0::2], p[0][1::2]))))
     name = f["properties"]["boroname"]
@@ -90,7 +106,7 @@ try:
     for rec, shp in zip(sf.iterRecords(), sf.iterShapes()):
         if rec["GEOID"] not in NEIGHBOURS:
             continue
-        land += convert(polys_of(shp.__geo_interface__), 0.03, 0.05)
+        land += convert(polys_of(shp.__geo_interface__), 0.03, 0.05, open_land=True)
 except ImportError:
     print("pyshp not installed: skipping neighbouring counties", file=sys.stderr)
 

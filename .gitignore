@@ -20,3 +20,6 @@ worker/.wrangler/
 # store uploads (built files)
 release/
 __pycache__/
+
+# Official MTA maps kept for reference only (MTA copyright): links are in docs/design/INSPIRATION.md
+docs/design/inspiration/

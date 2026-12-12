@@ -462,7 +462,13 @@ for r in json.load(open(os.path.join(ROOT, "raw", "stations_ada.json"))):
     def n(v):
         return int(v) if str(v) in ("0", "1", "2") else 0
     notes = r.get("ada_notes") or ""
-    new = [n(r.get("ada")), n(r.get("ada_northbound")), n(r.get("ada_southbound")), "" if notes == "NaN" else notes]
+    # the MTA's own words for each direction at this station ("Uptown", "Manhattan", "Queens"), as on
+    # its platform signs and countdown clocks; the cards use them instead of compass directions
+    lab = lambda k: "" if (r.get(k) or "NaN") == "NaN" else r[k]
+    # the lines that stop here on weekdays, as the MTA lists them (its map shows weekday service)
+    day = (r.get("daytime_routes") or "").split()
+    new = [n(r.get("ada")), n(r.get("ada_northbound")), n(r.get("ada_southbound")), "" if notes == "NaN" else notes,
+           lab("north_direction_label"), lab("south_direction_label"), day]
     if sid not in ada or new[0] > ada[sid][0]:
         ada[sid] = new
 
@@ -471,7 +477,7 @@ def rsort(rs):
 
 stations_out = {sid: [r["stop_name"], round(station_xy[sid][0], 4), round(station_xy[sid][1], 4),
                       rsort(station_routes.get(sid, [])), find(sid), rsort(station_night.get(sid, []))]
-                     + ada.get(sid, [0, 0, 0, ""])
+                     + ada.get(sid, [0, 0, 0, "", "", "", []])
                 for sid, r in parents.items()}
 
 elevators = {}

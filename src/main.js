@@ -6,13 +6,16 @@ import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_M
 import { TrainRenderer, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
 import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
+import { planLiveGap } from './feed-bundle.js';
 import * as native from './native.js';
 import { createTwoFinger } from './gestures.js';
 import { createAR } from './ar.js';
 
-// Trips and alerts come in one request every 5 s while the map is on screen (Simon, 2026-12-11:
-// "I'm not sure that ten seconds is fast enough"), with only the feeds that changed.
-const LIVE_REFRESH_MS = 5_000;
+// Trips and alerts come in one request, with only the feeds that changed, while the map is on
+// screen: just after each MTA publish (every 10 s, refreshLive), so the map is 1-2 s behind the MTA
+// rather than up to 10 s with the old fixed 5 s poll (Simon, 2026-12-11, of a 10 s poll: "I'm not
+// sure that ten seconds is fast enough").
+const LIVE_REFRESH_MS = 5_000; // fallback, when the relay does not say when the MTA publishes next
 // Back on screen after a while away, each train glides along the track to where it is now
 // (Simon: "just make the trains zoom to their current position"), over about a second.
 const GLIDE_MS = 1_200;
@@ -50,10 +53,11 @@ const MAP_COLORS = {
 };
 // service status box rows, one per trunk line (MTA service status box guidance)
 const TRUNKS = [['1', '2', '3'], ['4', '5', '6'], ['7'], ['A', 'C', 'E'], ['B', 'D', 'F', 'M'], ['G'], ['J', 'Z'], ['L'], ['N', 'Q', 'R', 'W'], ['GS', 'FS', 'H']];
-const VMAX = 0.025 * MAX_MAG; // map km/s: ≈ 90 km/h where the schematic map is most enlarged
+let VMAX = 0.025 * MAX_MAG; // map km/s: ≈ 90 km/h where the schematic map is most enlarged (set again once the map's layout is loaded)
 // The MTA geographic map is drawn with Manhattan's avenues vertical: screen-up on the ground is
 // ~29° east of true north. Ground axes: +x east, +z south.
-const MAP_ROT = THREE.MathUtils.degToRad(29);
+// screen-up on the home view: the layout follows the MTA map (scripts/build_warp.py), which is printed with Manhattan upright
+const MAP_ROT = 0;
 const MAP_UP = { x: Math.sin(MAP_ROT), z: -Math.cos(MAP_ROT) };
 const MAP_RIGHT = { x: Math.cos(MAP_ROT), z: Math.sin(MAP_ROT) };
 const REVEAL_STEP = 0.12;  // s between routes when the first live trains appear
@@ -61,7 +65,7 @@ const REVEAL_STEP = 0.12;  // s between routes when the first live trains appear
 const $ = (s) => document.querySelector(s);
 const nyHour = +new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date());
 const state = {
-  spacing: +$('#spacing').value,
+  spacing: 0, // all lines on one level (the stacked-layers view was removed)
   focusRoute: null,
   selected: null,          // {kind:'train', id} | {kind:'station', id}
   follow: false,
@@ -148,7 +152,8 @@ const heightOf = (route) => BASE_Y + laneOf(route).slot * state.spacing;
 const TRUNK_SLOT = new Map();
 for (const [ids, slot] of [[['A', 'C', 'E'], -1], [['B', 'D', 'F', 'FX', 'M'], 0], [['N', 'Q', 'R', 'W'], 1], [['G'], 1], [['J', 'Z'], 1],
   [['L'], 0], [['GS'], 1], [['FS', 'H'], 0], [['1', '2', '3'], -0.5], [['4', '5', '6', '6X'], 0.5], [['7', '7X'], 0]]) ids.forEach((r) => TRUNK_SLOT.set(r, slot));
-const slotOf = (route) => TRUNK_SLOT.get(route) ?? 0;
+// (when the track follows the MTA map's own lines, they are already side by side as printed: no slots)
+const slotOf = (route) => (net?.mapLines ? 0 : TRUNK_SLOT.get(route) ?? 0);
 const trunkOf = (route) => trunkIndex.get(route) ?? route;
 const SLOT_W = 1.96; // slot spacing in line radii (lines just touch)
 // The sideways direction comes from the line's direction averaged over a stretch of track, not
@@ -202,6 +207,7 @@ function trackBetween(route, from, to) {
 }
 function resolveSlotZones() {
   const at = (name) => [...net.stations.values()].find((st) => st.name === name);
+  if (net.mapLines) { slotZones = []; return; } // the map's own lines are already side by side
   slotZones = SLOT_OVERRIDES.map((o) => {
     if (o.along) {
       const pts = trackBetween(...o.along);
@@ -246,6 +252,13 @@ const CROSS_OVERRIDES = [
   { near: '42 St-Bryant Pk', within: 0.8, over: 'D', under: 'GS' },    // ... and over the shuttle
   { near: 'Queensboro Plaza', within: 1.6, over: 'N', under: 'E' },    // Astoria line over Queens Blvd
   { near: 'Queensboro Plaza', within: 1.6, over: 'N', under: 'F' },
+  // Lower Manhattan, as on the official map: the Lexington and Broadway lines over the 8 Av line,
+  // the 8 Av line over the 7 Av line, the Broadway line over the 7 Av line
+  { near: 'Fulton St', within: 1.2, over: '4', under: 'A' },
+  { near: 'Fulton St', within: 1.2, over: 'R', under: 'A' },
+  { near: 'Fulton St', within: 1.2, over: 'A', under: '2' },
+  { near: 'Park Place', within: 1.0, over: 'R', under: '2' },
+  { near: 'Chambers St', within: 1.0, over: 'R', under: '2' },
 ];
 let crossings = [];            // {x, z, over: trunk key, rank}
 const crossGrid = new Map();   // 1 km cells -> crossings
@@ -293,7 +306,7 @@ function buildCrossings() {
       if (!((c.a === ko && c.b === ku) || (c.a === ku && c.b === ko))) continue;
       if (byName(o.near).some((st) => Math.hypot(st.x - c.x, st.z - c.z) < o.within)) over = ko;
     }
-    return { x: c.x, z: c.z, over, rank: trunkRank.get(over) ?? 0 };
+    return { x: c.x, z: c.z, a: c.a, b: c.b, over, rank: trunkRank.get(over) ?? 0 };
   });
   crossGrid.clear();
   for (const c of crossings) {
@@ -315,10 +328,13 @@ function liftDistance(x, z, trunk) {
   }
   return best;
 }
-// The lines are flat: the line drawn on top at a crossing is raised by only a hairline (a few
-// percent of the line's thickness, more for higher-ranked trunks), enough to fix which colour
-// shows on top without any visible hump (same formula as the shader).
+// The lines stay flat. Which colour shows on top at a crossing is decided only in drawing: in the
+// shader the line that goes over is pulled toward the camera along the line of sight (so it
+// doesn't move on screen) by a little more than a line's thickness, over the whole crossing.
+// Nothing is raised. (Trains and symbols use the hairline below.)
 const LIFT_BASE = 0.06, LIFT_RANK = 0.02;
+const MAP_KM_PER_PT = 0.0321; // the official map's scale in the app (scripts/build_warp.py)
+const DEPTH_BASE = 1.3, DEPTH_RANK = 0.06;
 const liftHeight = (d, rank) => {
   const r = tubeRadius.value, t = Math.min(1, Math.max(0, 1 - d / Math.max(0.25, 5 * r)));
   return t * t * (3 - 2 * t) * r * (LIFT_BASE + LIFT_RANK * rank);
@@ -377,8 +393,12 @@ function zoomableTube(mat, k = 1) {
     sh.uniforms.uRadius = tubeRadius;
     sh.vertexShader = 'uniform float uRadius;\nattribute vec3 aSide;\nattribute vec2 aLift;\n' + sh.vertexShader.replace('#include <begin_vertex>',
       `vec3 transformed = position + normal * (uRadius * ${k.toFixed(2)} - ${TUBE_R.toFixed(4)}) + aSide * (${SLOT_W.toFixed(2)} * uRadius);
-      float liftT = clamp(1.0 - aLift.x / max(0.25, 5.0 * uRadius), 0.0, 1.0);
-      transformed.y += liftT * liftT * (3.0 - 2.0 * liftT) * uRadius * (${LIFT_BASE} + ${LIFT_RANK} * aLift.y);`);
+      float liftR1 = max(0.3, 10.0 * uRadius);
+      float liftT = clamp((liftR1 - aLift.x) / (liftR1 - 4.0 * uRadius), 0.0, 1.0);
+      float depthPull = liftT * liftT * (3.0 - 2.0 * liftT) * uRadius * (${DEPTH_BASE} + ${DEPTH_RANK} * aLift.y);`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+      mvPosition.xyz *= 1.0 - depthPull / max(length(mvPosition.xyz), 1e-4);
+      gl_Position = projectionMatrix * mvPosition;`);
   };
   return mat;
 }
@@ -493,13 +513,32 @@ function buildLines() {
   for (const [key, lines] of [['day', net.lines], ['night', net.nightLines || {}]]) {
     for (const [route, shapeIds] of Object.entries(lines)) {
       if (!net.routes[route]) continue;
-      routeOffsetLines[key].set(route, shapeIds.map((sid) => {
+      routeOffsetLines[key].set(route, shapeIds.flatMap((sid) => {
         const shape = net.shapes.get(sid);
-        if (!shape) return null;
+        if (!shape) return [];
         const last = shape.cum.length - 1, r = range.get(sid);
         const a = r && r[1] > r[0] ? Math.max(0, r[0]) : 0, b = r && r[1] > r[0] ? Math.min(last, r[1]) : last;
-        return { sid, shape, a, b, flat: shape.pts.subarray(2 * a, 2 * b + 2) };
-      }).filter(Boolean));
+        const whole = [{ sid, shape, a, b, flat: shape.pts.subarray(2 * a, 2 * b + 2) }];
+        if (key !== 'day') return whole;
+        // the day map draws a route only between stations it serves on weekdays (the E's late-night
+        // local run past 36 St is the night map's)
+        const p = net.patterns.filter((q) => q.shape === sid && q.route === route).sort((x, y) => y.stops.length - x.stops.length)[0];
+        if (!p) return whole;
+        const base = route.replace(/X$/, '');
+        const weekday = (id) => (net.stations.get(id)?.routes || []).some((q) => q.replace(/X$/, '') === base);
+        const parts = [];
+        for (let i = 0; i + 1 < p.stops.length; i++) {
+          if (!weekday(p.stops[i]) || !weekday(p.stops[i + 1])) continue;
+          const [ia, ib] = [p.idx[i], p.idx[i + 1]];
+          if (parts.length && parts[parts.length - 1][1] === ia) parts[parts.length - 1][1] = ib;
+          else parts.push([ia, ib]);
+        }
+        if (!parts.length) return [];
+        // the first and last parts keep any track the shape runs past its end stops
+        if (parts[0][0] === p.idx[0]) parts[0][0] = a;
+        if (parts[parts.length - 1][1] === p.idx[p.idx.length - 1]) parts[parts.length - 1][1] = b;
+        return parts.filter(([x, y]) => y > x).map(([x, y]) => ({ sid, shape, a: x, b: y, flat: shape.pts.subarray(2 * x, 2 * y + 2) }));
+      }));
     }
   }
   buildExpress();
@@ -517,7 +556,7 @@ function buildLines() {
 let expressStops = new Map(); // route -> Set of station ids
 function buildExpress() {
   const sig = new Map();
-  for (const [r, ps] of net.byRoute) { const top = Math.max(1, ...ps.map((p) => p.count)); sig.set(r, ps.filter((p) => p.count >= top * 0.15)); }
+  for (const [r, ps] of net.byRoute) { if (/X$/.test(r)) continue; const top = Math.max(1, ...ps.map((p) => p.count)); sig.set(r, ps.filter((p) => p.count >= top * 0.15)); }
   expressStops = new Map();
   for (const [r, ps] of sig) {
     const set = new Set();
@@ -538,8 +577,17 @@ function buildExpress() {
     }
   }
 }
-const isExpressStop = (id, group) => group.some((r) => expressStops.get(r)?.has(id));
-let nodeMesh, nodeInner, linkOuter, stationList, nodeList, linkList;
+// white or black as on the official map where it was read from it (scripts/build_map_labels.py);
+// otherwise worked out from the timetable
+const isExpressStop = (id, group) => {
+  const m = net.mapLabels?.get(id);
+  // only where the match to the map's symbol was close (sd: points from where the station should be)
+  if (m?.type && m.sd <= 10) return m.type === 'white';
+  // one colour for the whole station (a pill is all white or all black): white if any of its lines makes an express stop here
+  const st = net.stations.get(id);
+  return (st ? routesOf(st) : group).some((r) => expressStops.get(r)?.has(id));
+};
+let nodeMesh, nodeInner, linkOuter, pillInner, stationList, nodeList, linkList;
 const nodeLists = { day: [], night: [] }, linkLists = { day: [], night: [] };
 const adaMeshes = {};
 function buildNodes(mode) {
@@ -586,6 +634,16 @@ function buildNodes(mode) {
       if (bd < 1.2) links.push(best);
     }
   }
+  // one station on several side-by-side lines is one long symbol on the official map ("M·R" on Queens
+  // Blvd): its symbols are joined by a bar as wide as the symbol
+  const byStation = new Map();
+  list.forEach((n, i) => { if (!byStation.has(n.st.id)) byStation.set(n.st.id, []); byStation.get(n.st.id).push(i); });
+  for (const ids of byStation.values()) {
+    for (let i = 0; i + 1 < ids.length; i++) {
+      const a = list[ids[i]], b = list[ids[i + 1]];
+      if (Math.hypot(a.bx - b.bx, a.bz - b.bz) < 0.35) links.push([ids[i], ids[i + 1], 'pill']);
+    }
+  }
   linkLists[mode] = links;
   return list;
 }
@@ -604,7 +662,14 @@ function buildStations() {
   const bar = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const maxLinks = Math.max(linkLists.day.length, linkLists.night.length, 1);
   linkOuter = new THREE.InstancedMesh(bar, new THREE.MeshBasicMaterial({ color: C.white }), maxLinks);
-  for (const m of [nodeMesh, nodeInner, linkOuter]) m.frustumCulled = false;
+  pillInner = new THREE.InstancedMesh(bar, new THREE.MeshBasicMaterial({ color: C.white }), maxLinks);
+  for (const m of [nodeMesh, nodeInner, linkOuter, pillInner]) m.frustumCulled = false;
+  // station symbols are always drawn whole, over the lines and over a train standing at the
+  // station, as on the map: black parts first, then the white insides
+  for (const [m, order] of [[linkOuter, 20], [nodeMesh, 20], [nodeInner, 21], [pillInner, 21]]) {
+    Object.assign(m.material, { transparent: true, depthTest: false, depthWrite: false });
+    m.renderOrder = order;
+  }
   // accessible-stations symbols: ring/disc (fully accessible), diamond (partly), triangle (elevator out)
   const flat = (segs) => new THREE.CylinderGeometry(1, 1, 1, segs).translate(0, 0.5, 0);
   const mk = (geo, color) => {
@@ -622,7 +687,16 @@ function buildStations() {
     partOuter: mk(diamond, C.adaBlue), partInner: mk(diamond, C.white),
     warnOuter: mk(tri, C.ink), warnInner: mk(tri, C.warn),
   });
-  scene.add(nodeMesh, nodeInner, linkOuter);
+  scene.add(nodeMesh, nodeInner, linkOuter, pillInner);
+  // the thin black ring round a big transfer complex (Fulton St, Canal St, Atlantic Av), as on the map
+  const ringMat = new THREE.LineBasicMaterial({ color: C.ink, transparent: true, depthTest: false, depthWrite: false });
+  for (const [x, z, rr] of net.mapLines?.rings || []) {
+    const pts = [];
+    for (let i = 0; i < 64; i++) { const a = (i / 64) * Math.PI * 2; pts.push(new THREE.Vector3(x + Math.cos(a) * rr, BASE_Y, z + Math.sin(a) * rr)); }
+    const loop = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), ringMat);
+    loop.renderOrder = 19;
+    scene.add(loop);
+  }
   layoutStations();
 }
 function stationTop(st) {
@@ -630,44 +704,147 @@ function stationTop(st) {
   return Math.max(...(routes.length ? routes : st.routes).map(heightOf));
 }
 const _ink = new THREE.Color(C.ink), _grey = new THREE.Color(C.grey);
+// stations the official map draws on the crossing of their line with another (station id -> a route of the other line)
+const AT_CROSSING = { D21: 'R' };
 function layoutStations() {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  const r = tubeRadius.value, top = r * 1.02, t = r * 0.25;
+  const r = tubeRadius.value, top = r * 1.12, t = r * 0.25;
   let w = 0;
   // bold symbols when zoomed in; when the whole city is on screen they shrink toward the line
   // width so neighbouring stations don't merge into beads
   const far = Math.min(1, Math.max(0, (state.wpp - 0.01) / 0.04));
   const kLocal = 1.3 - 0.15 * far, kExpress = 1.6 - 0.25 * far, kInner = 1.05 - 0.2 * far;
   const off = SLOT_W * r;
-  nodeList.forEach((n, i) => {
+  for (const n of nodeList) {
     // sit on the trunk's slot at the current line width, on top of whatever crosses there
     n.x = n.bx + n.sx * n.slot * off; n.z = n.bz + n.sz * n.slot * off;
+    // a station the map draws right where two lines cross (B'way-Lafayette St on Broadway)
+    const at = AT_CROSSING[n.st.id];
+    if (at) {
+      if (n.cross === undefined) {
+        const k = trunkOf(n.route), ko = trunkOf(at);
+        n.cross = crossings.filter((c) => (c.a === k && c.b === ko) || (c.a === ko && c.b === k))
+          .reduce((b, c) => (!b || Math.hypot(c.x - n.bx, c.z - n.bz) < Math.hypot(b.x - n.bx, b.z - n.bz) ? c : b), null);
+        if (n.cross && Math.hypot(n.cross.x - n.bx, n.cross.z - n.bz) > 0.6) n.cross = null;
+      }
+      if (n.cross) { n.x = n.cross.x; n.z = n.cross.z; }
+    }
     n.y = heightOf(n.route) + topLift(n.bx, n.bz) + top;
+    n.white = n.express;
+  }
+  // Symbols are never drawn overlapping (the official map never does). The symbols of one station
+  // on side-by-side lines, and symbols of a complex that would touch at this zoom, become ONE
+  // straight oval laid across the lines (Jay St, Hoyt-Schermerhorn, 59 St-Columbus Circle): its
+  // symbols are put on one straight line through them and joined by a bar as wide as a symbol,
+  // white if any of them is white. Symbols further apart stay joined by the thin transfer line.
+  const up0 = nodeList.map((_, i) => i);
+  const find = (i) => (up0[i] === i ? i : (up0[i] = find(up0[i])));
+  const merged = new Set();
+  linkList.forEach(([a, b, kind], li) => {
+    const A = nodeList[a], B = nodeList[b];
+    const reach = r * ((A.white ? kExpress : kLocal) + (B.white ? kExpress : kLocal)) + r * 0.6;
+    // a white and a black symbol of different stations are never merged (a local stop would read as
+    // an express one): the black one is drawn smaller so the two stay apart
+    if (kind === 'pill' || (A.white === B.white && Math.hypot(B.x - A.x, B.z - A.z) < reach)) { merged.add(li); up0[find(a)] = find(b); }
+  });
+  // every pair of symbols in one complex, not only the joined ones (Fulton St 2·3 and J·Z)
+  if (!nodeList.pairs) {
+    const byC = new Map();
+    nodeList.forEach((n, i) => { const c = n.st.complex; if (!byC.has(c)) byC.set(c, []); byC.get(c).push(i); });
+    nodeList.pairs = [];
+    for (const ids of byC.values()) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) nodeList.pairs.push([ids[i], ids[j]]);
+  }
+  for (const n of nodeList) n.shrink = 1;
+  nodeList.pairs.forEach(([a, b]) => {
+    const A = nodeList[a], B = nodeList[b];
+    if (A.white === B.white) return;
+    const W = A.white ? A : B, K = A.white ? B : A, d = Math.hypot(B.x - A.x, B.z - A.z);
+    const room = (d - r * kExpress - r * 0.25) / (r * kLocal);
+    K.shrink = Math.min(K.shrink, Math.max(0.6, room));
+    // still no room: the black one moves out along the transfer line until the two just clear
+    const need = r * kExpress + r * kLocal * K.shrink + r * 0.25;
+    if (d < need) {
+      const ux = d > 1e-6 ? (K.x - W.x) / d : 1, uz = d > 1e-6 ? (K.z - W.z) / d : 0;
+      K.x = W.x + ux * need; K.z = W.z + uz * need;
+    }
+  });
+  // (after any black symbol has moved clear, so that what touches now is merged)
+  for (const [a, b] of nodeList.pairs) {
+    const A = nodeList[a], B = nodeList[b];
+    if (A.white !== B.white || find(a) === find(b)) continue;
+    const reach = r * 2 * (A.white ? kExpress : kLocal) + r * 0.6;
+    if (Math.hypot(B.x - A.x, B.z - A.z) < reach) up0[find(a)] = find(b);
+  }
+  const groups = new Map();
+  nodeList.forEach((n, i) => { const g = find(i); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(n); });
+  const ovals = [];
+  for (const ms of groups.values()) {
+    if (ms.length < 2) continue;
+    // the straight line that best fits the symbols (principal axis)
+    const cx = ms.reduce((a, n) => a + n.x, 0) / ms.length, cz = ms.reduce((a, n) => a + n.z, 0) / ms.length;
+    let sxx = 0, szz = 0, sxz = 0;
+    for (const n of ms) { const dx = n.x - cx, dz = n.z - cz; sxx += dx * dx; szz += dz * dz; sxz += dx * dz; }
+    // Laid straight ACROSS the lines, as on the map: along the lines' sideways direction where they
+    // run side by side; otherwise the best-fit direction, squared to the nearest 45 degrees
+    let vx = 0, vz = 0;
+    for (const n of ms) { const sg = Math.sign(n.sx * ms[0].sx + n.sz * ms[0].sz) || 1; vx += n.sx * sg; vz += n.sz * sg; }
+    let th;
+    if (Math.hypot(vx, vz) / ms.length > 0.85) th = Math.atan2(vz, vx);
+    else th = Math.round((0.5 * Math.atan2(2 * sxz, sxx - szz)) / (Math.PI / 4)) * (Math.PI / 4);
+    const ux = Math.cos(th), uz = Math.sin(th);
+    let t0 = Infinity, t1 = -Infinity;
+    const y = Math.max(...ms.map((n) => n.y)), white = ms.some((n) => n.white);
+    for (const n of ms) {
+      const tt = (n.x - cx) * ux + (n.z - cz) * uz;
+      n.x = cx + ux * tt; n.z = cz + uz * tt; n.y = y; n.white = white;
+      t0 = Math.min(t0, tt); t1 = Math.max(t1, tt);
+    }
+    if (t1 - t0 > 1e-6) ovals.push({ x: cx + ux * (t0 + t1) / 2, z: cz + uz * (t0 + t1) / 2, len: t1 - t0, ang: th, y, white, ada: ms.every((n) => n.st.ada !== 0) });
+  }
+  nodeList.forEach((n, i) => {
     const y = n.y;
     const dim = state.ada && n.st.ada === 0; // non-accessible: a small grey dot
-    const rad = dim ? r * 0.8 : r * (n.express ? kExpress : kLocal);
+    const rad = dim ? r * 0.8 : r * (n.white ? kExpress : kLocal * n.shrink);
     m.compose(p.set(n.x, y, n.z), q, s.set(rad, t, rad));
     nodeMesh.setMatrixAt(i, m);
     nodeMesh.setColorAt(i, dim ? _grey : _ink);
-    if (n.express && !dim) {
+    if (n.white && !dim) {
       m.compose(p.set(n.x, y + t * 0.5, n.z), q, s.set(r * kInner, t, r * kInner));
       nodeInner.setMatrixAt(w++, m);
     }
   });
   // transfer connectors: a thin black line joining the station symbols of a complex, drawn
   // just under the symbols
-  let nl = 0;
+  let nl = 0, pl = 0;
   const up = new THREE.Vector3(0, 1, 0);
-  for (const [a, b] of linkList) {
+  // transfer lines between symbols that stay apart: thin, just under the symbols
+  linkList.forEach(([a, b], li) => {
+    if (merged.has(li) || find(a) === find(b)) return;
     const A = nodeList[a], B = nodeList[b];
     const dx = B.x - A.x, dz = B.z - A.z, len = Math.hypot(dx, dz);
-    if (len < 1e-6) continue;
+    if (len < 1e-6) return;
     q.setFromAxisAngle(up, -Math.atan2(dz, dx));
     m.compose(p.set((A.x + B.x) / 2, Math.max(A.y, B.y) - t * 0.4, (A.z + B.z) / 2), q, s.set(len, t, r * 0.55));
     linkOuter.setMatrixAt(nl, m);
     linkOuter.setColorAt(nl, state.ada ? _grey : _ink);
     nl++;
+  });
+  // the ovals: a bar as wide as the symbols between the two end symbols, white inside a white one
+  for (const o of ovals) {
+    if (state.ada && !o.ada) continue;
+    q.setFromAxisAngle(up, -o.ang);
+    const rad = r * (o.white ? kExpress : kLocal);
+    m.compose(p.set(o.x, o.y, o.z), q, s.set(o.len, t, rad * 2));
+    linkOuter.setMatrixAt(nl, m);
+    linkOuter.setColorAt(nl, state.ada ? _grey : _ink);
+    nl++;
+    if (o.white) {
+      m.compose(p.set(o.x, o.y + t * 0.5, o.z), q, s.set(o.len, t, r * kInner * 2));
+      pillInner.setMatrixAt(pl++, m);
+    }
   }
+  pillInner.count = pl;
+  pillInner.instanceMatrix.needsUpdate = true;
   q.identity();
   linkOuter.count = nl;
   nodeMesh.count = nodeList.length;
@@ -715,10 +892,9 @@ function buildLabels() {
   const add = (item) => {
     const el = document.createElement('div');
     el.className = item.borough ? 'label borough' : 'label';
-    el.textContent = item.borough ? item.borough.name : item.st.name;
+    if (item.borough) el.textContent = item.borough.name;
     el.style.display = 'none';
     host.appendChild(el);
-    if (item.st && !item.major) el.classList.add('minor');
     labelEls.push({ el, shown: false, ...item });
   };
   for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
@@ -727,115 +903,86 @@ function buildLabels() {
   // zoom in. Busier stations are placed first and a label that would overlap one already
   // placed is left out until there is room.
   const major = (st) => st.routes.length >= 4 || /Terminal|Coney Island|Jamaica Center|Flushing|Inwood|Van Cortlandt/.test(st.name);
-  // measured in the font each name is drawn in (style.css: .label, .label.minor; bigger on phones)
   const ctx = document.createElement('canvas').getContext('2d');
   const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
-  const measure = (name, isMajor) => {
-    ctx.font = PHONE_LABELS ? (isMajor ? `700 14px ${FONT}` : `600 12.5px ${FONT}`) : (isMajor ? `700 12px ${FONT}` : `600 11px ${FONT}`);
-    return ctx.measureText(name).width;
-  };
   // within a transfer complex each differently named station gets its own label beside its own
   // symbols (Chambers St, Park Place, World Trade Center, Cortlandt St), as on the MTA map
   const all = [];
   for (const c of net.complexes.values()) {
+    // one name per name block on the official map (168 St and 168 St-Washington Hts share one; the two
+    // 14 Sts of one complex have one each), otherwise one per name
     const byName = new Map();
-    for (const m of c.members) { if (!byName.has(m.name)) byName.set(m.name, []); byName.get(m.name).push(m); }
-    for (const [name, ms] of byName) {
+    for (const m of c.members) {
+      const blk = net.mapLabels?.get(m.id)?.blk, key = blk !== undefined ? 'b' + blk : m.name;
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(m);
+    }
+    for (const [, ms] of byName) {
+      const name = ms.reduce((a, m) => (m.name.length < a.length ? m.name : a), ms[0].name);
       const uniq = (f) => [...new Set(ms.flatMap(f))];
       const st = byName.size === 1 ? c : {
         id: ms[0].id, name, routes: uniq((m) => m.routes), nightRoutes: uniq((m) => m.nightRoutes),
         x: ms.reduce((t, m) => t + m.x, 0) / ms.length, z: ms.reduce((t, m) => t + m.z, 0) / ms.length,
         ada: ms.every((m) => m.ada === 1) ? 1 : ms.every((m) => m.ada === 0) ? 0 : 2,
       };
-      all.push({ st, major: ms.some(major) || st.routes.length >= 4 });
+      // where the official map puts this name: the member it was read for (and that member's place)
+      const anchor = ms.find((m) => net.mapLabels?.get(m.id)?.lines) || ms[0];
+      all.push({ st, anchor, ids: new Set(ms.map((m) => m.id)), rec: net.mapLabels?.get(anchor.id), major: ms.some(major) || st.routes.length >= 4 });
     }
   }
   all.sort((a, b) => (b.major - a.major) || (b.st.routes.length - a.st.routes.length) || a.st.name.localeCompare(b.st.name));
-  for (const item of all) add({ ...item, w: measure(item.st.name, item.major) + 6 });
+  for (const item of all) {
+    item.lines = item.rec?.lines?.length ? item.rec.lines : nameLines(item.st.name);
+    // a line too long for a phone beside its station is broken at the space or dash nearest its middle
+    item.lines = item.lines.flatMap((t) => {
+      if (t.length <= 22) return [t];
+      const cuts = [...t.matchAll(/[ \-\/]/g)].map((m) => m.index);
+      const c = cuts.reduce((b, i) => (Math.abs(i - t.length / 2) < Math.abs(b - t.length / 2) ? i : b), cuts[0] ?? -1);
+      return c > 0 ? [t.slice(0, c + (t[c] === ' ' ? 0 : 1)).trim(), t.slice(c + 1).trim()] : [t];
+    });
+    ctx.font = `700 12px ${FONT}`;
+    const nw = Math.max(...item.lines.map((t) => ctx.measureText(t).width));
+    ctx.font = `700 10px ${FONT}`;
+    add({ ...item, w: Math.max(nw, ctx.measureText(labelRoutes(item.st)).width + 14) + 4, h: item.lines.length * 13 + 12 });
+  }
   applyLabelModes();
-  nearbyTrack();
 }
-
-// Each name goes on the side of its station (right, left, above or below) with the fewest lines
-// through it, as on the printed map, so lines and trains do not run through the letters (Simon,
-// 2026-12-11). ?labels=old shows the old way (always to the right, thin glow) to compare.
-const OLD_LABELS = new URLSearchParams(location.search).get('labels') === 'old';
-if (OLD_LABELS) document.body.classList.add('labels-old');
-const NEAR_KM = 0.9, TRACK_STEP = 0.04;
-/** Track points (world x, z) within NEAR_KM of each station label, every TRACK_STEP km along the lines. */
-function nearbyTrack() {
-  const grid = new Map(), key = (x, z) => Math.floor(x / NEAR_KM) + ',' + Math.floor(z / NEAR_KM);
-  const put = (x, z) => { const k = key(x, z); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(x, z); };
-  for (const lines of routeOffsetLines.day.values()) for (const { flat } of lines) {
-    for (let i = 0; i + 3 < flat.length; i += 2) {
-      const x0 = flat[i], z0 = flat[i + 1], x1 = flat[i + 2], z1 = flat[i + 3];
-      const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / TRACK_STEP));
-      for (let j = 0; j < n; j++) put(x0 + ((x1 - x0) * j) / n, z0 + ((z1 - z0) * j) / n);
-    }
-  }
-  for (const l of labelEls) {
-    if (!l.st) continue;
-    const cx = Math.floor(l.st.x / NEAR_KM), cz = Math.floor(l.st.z / NEAR_KM), pts = [];
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-      const g = grid.get(`${cx + i},${cz + j}`);
-      if (g) for (let k = 0; k < g.length; k += 2) if (Math.hypot(g[k] - l.st.x, g[k + 1] - l.st.z) < NEAR_KM) pts.push(g[k], g[k + 1]);
-    }
-    l.track = new Float32Array(pts);
-    l.order = SIDES; // best side first; worked out again when the view changes
-  }
-}
-const SIDES = ['right', 'left', 'above', 'below'];
-// names are bigger on phones (Simon, 2026-12-11: "need to be more legible"); see style.css
-const PHONE_LABELS = matchMedia('(max-width: 760px)').matches;
-const LABEL_H = PHONE_LABELS ? 17 : 15;
-/** Where the box of a label on a given side starts, for a station at (sx, sy) on screen. */
-function sideBox(side, sx, sy, w, gap) {
-  const vgap = gap * 0.7;
-  if (side === 'left') return [sx - gap - w, sy - LABEL_H / 2];
-  if (side === 'above') return [sx - w / 2, sy - vgap - LABEL_H];
-  if (side === 'below') return [sx - w / 2, sy + vgap];
-  return [sx + gap - 2, sy - LABEL_H / 2];
-}
-/** The sides in order, fewest track points under the label first (right wins a tie). */
-const _t = new THREE.Vector3();
-function rankSides(l, sx, sy, gap) {
-  const n = l.track.length / 2, xs = new Float32Array(n), ys = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    _t.set(l.track[2 * i], 0, l.track[2 * i + 1]).project(camera);
-    xs[i] = ((_t.x + 1) / 2) * innerWidth; ys[i] = ((1 - _t.y) / 2) * innerHeight;
-  }
-  const score = SIDES.map((side, rank) => {
-    const [x0, y0] = sideBox(side, sx, sy, l.w, gap), x1 = x0 + l.w, y1 = y0 + LABEL_H;
-    // how much line is under the box: 3 px cells covered (several routes on one track count once)
-    const cells = new Set();
-    for (let i = 0; i < n; i++) if (xs[i] > x0 - 2 && xs[i] < x1 + 2 && ys[i] > y0 - 2 && ys[i] < y1 + 2) cells.add(((xs[i] / 3) | 0) * 4096 + ((ys[i] / 3) | 0));
-    const hits = cells.size + (x0 < 0 || x1 > innerWidth ? 1000 : 0); // keep the name on screen
-    // keep the side it has unless another is clearly better, so names do not hop about
-    return { side, cost: hits + rank * 0.5 - (side === l.order[0] ? 2 : 0) };
-  });
-  return score.sort((a, b) => a.cost - b.cost).map((c) => c.side);
-}
-let viewKey = '', rankedAt = 0;
 const adaOf = (st) => st.ada || 0;
+// as on the official map: the name in bold, on the lines the map breaks it into, and under it the
+// lines that stop there on weekdays ("B·D·N·Q·R"), then the accessibility symbol
+const nameLines = (name) => name.length > 13 && name.includes('-') ? [name.slice(0, name.indexOf('-')), name.slice(name.indexOf('-') + 1)] : [name];
+// in the map's order: letters A to Z, then numbers
+const labelRoutes = (st) => [...new Set(routesOf(st).filter((r) => !/X$/.test(r)).map((r) => net.routes[r]?.short || r))]
+  .sort((a, b) => (/\d/.test(a) - /\d/.test(b)) || a.localeCompare(b, 'en', { numeric: true })).join('·');
 function applyLabelModes() {
   for (const l of labelEls) {
     if (!l.st) continue;
     const a = adaOf(l.st);
-    l.el.innerHTML = esc(l.st.name) + (state.ada && a ? ' ' + isa(a) : '');
-    l.el.classList.toggle('acc', state.ada && a > 0);
+    // the map's dash between the two parts of a name ("Times Sq–42 St")
+    l.el.innerHTML = `<span class="nm">${l.lines.map((t) => esc(t.replace(/-/g, '–'))).join('<br>')}</span><span class="rt">${esc(labelRoutes(l.st))}${a ? ' ' + isa(a) : ''}</span>`;
     l.el.classList.toggle('dim', (state.ada && !a) || !routesOf(l.st).length);
   }
 }
 const _v = new THREE.Vector3();
-function showLabel(l, on) { if (l.shown !== on) { l.shown = on; l.el.style.display = on ? '' : 'none'; } }
-const placedLabels = [];
+function showLabel(l, on) {
+  if (l.shown !== on) { l.shown = on; l.el.style.display = on ? '' : 'none'; if (!on && l.leader) l.leader.style.display = 'none'; }
+}
+const placedLabels = [], _lb = new THREE.Vector3(), _lb2 = new THREE.Vector3();
+const dotScreen = [], drawnAt = new Map();
 function updateLabels() {
   const show = state.showLabels;
   placedLabels.length = 0;
-  // the sides are ranked again when the view has moved, at most 5 times a second
-  const e = camera.matrixWorld.elements, key = e.map((v) => v.toFixed(3)).join() + innerWidth + innerHeight;
-  const rerank = !OLD_LABELS && key !== viewKey && performance.now() - rankedAt > 200;
-  if (rerank) { viewKey = key; rankedAt = performance.now(); }
+  // where every station symbol is on screen, so names keep off other stations' symbols
+  dotScreen.length = 0;
+  drawnAt.clear();
+  if (show) for (const n of nodeList) {
+    // where each station's symbol is actually drawn (shifted onto its line's slot, or into an oval)
+    const d = drawnAt.get(n.st.id) || [0, 0, 0, 0];
+    d[0] += n.x; d[1] += n.y; d[2] += n.z; d[3]++;
+    drawnAt.set(n.st.id, d);
+    _lb.set(n.x, n.y, n.z).project(camera);
+    if (_lb.z < 1 && Math.abs(_lb.x) < 1.2 && Math.abs(_lb.y) < 1.2) dotScreen.push([((_lb.x + 1) / 2) * innerWidth, ((1 - _lb.y) / 2) * innerHeight, n.st.id]);
+  }
   // start the text clear of the station symbol, whatever size it is at this zoom
   const gap = Math.min(22, (tubeRadius.value * 1.7) / (state.wpp || 1)) + 4;
   for (const l of labelEls) {
@@ -847,31 +994,81 @@ function updateLabels() {
     _v.project(camera);
     // how far out a label shows: major stations (and accessible ones on the accessible map) from
     // 22 km, every other station from 10 km
-    const range = l.major || (state.ada && st && adaOf(st)) ? 22 : 10;
-    // names fade in over a short distance only: a half-faded name lets the lines show through it
-    const alpha = borough ? Math.min(1, Math.max(0, (dist - 4) / 6)) : Math.min(1, Math.max(0, (range - dist) / (range * 0.08)));
-    if (_v.z > 1 || alpha <= 0 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { showLabel(l, false); continue; }
+    const range = l.major || (state.ada && st && adaOf(st)) ? 22 : 14;
+    // names are full strength or not shown: never half faded (Simon: no greying out)
+    const alpha = borough ? Math.min(1, Math.max(0, (dist - 4) / 6)) : dist < range ? 1 : 0;
+    if (_v.z > 1 || alpha <= 0 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { l.why = "view"; showLabel(l, false); continue; }
     const sx = ((_v.x + 1) / 2) * innerWidth, sy = ((1 - _v.y) / 2) * innerHeight;
-    let at = null;
-    if (!borough) {
-      // the best side that does not overlap a label already placed (busier stations come first);
-      // a label with no room on any side is left out
-      if (!OLD_LABELS && (rerank || !l.shown)) l.order = rankSides(l, sx, sy, gap);
-      const w = l.w + (state.ada && adaOf(st) ? 26 : 2);
-      for (const side of OLD_LABELS ? ['right'] : l.order) {
-        const [x0, y0] = sideBox(side, sx, sy, w, gap), x1 = x0 + w, y1 = y0 + LABEL_H;
-        if (placedLabels.some((r) => x0 < r[2] && x1 > r[0] && y0 - 2 < r[3] && y1 + 2 > r[1])) continue;
-        placedLabels.push([x0, y0, x1, y1]);
-        at = [x0 + 2, y0];
-        break;
-      }
-      if (!at) { showLabel(l, false); continue; }
+    if (borough) {
+      showLabel(l, true);
+      el.style.opacity = alpha;
+      el.style.transform = `translate(${sx}px, ${sy}px) translate(-50%, -50%)`;
+      continue;
     }
+    // Where the official map puts the name: the same direction from the station (turning with the
+    // map, the text staying upright) and the same distance, at this map's type size (12 px for the
+    // map's 6.9 pt). Names the map does not show are put to the right.
+    const rec = l.rec, a = l.anchor;
+    // from the symbol as drawn, not the station's own point
+    const da = drawnAt.get(a.id);
+    if (da) _lb.set(da[0] / da[3], da[1] / da[3], da[2] / da[3]);
+    else _lb.set(a.x, (st.members ? complexTop(st) : stationTop(st)) + 0.08, a.z);
+    _lb2.copy(_lb);
+    if (rec?.ux !== undefined) _lb2.x += rec.ux * 0.05, _lb2.z += rec.uz * 0.05; else _lb2.x += 0.05;
+    _lb.project(camera); _lb2.project(camera);
+    const ax = ((_lb.x + 1) / 2) * innerWidth, ay = ((1 - _lb.y) / 2) * innerHeight;
+    let ux = ((_lb2.x + 1) / 2) * innerWidth - ax, uy = ((1 - _lb2.y) / 2) * innerHeight - ay;
+    const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+    const w = l.w, h = l.h, dotPx = gap - 4;
+    // never closer than just clear of the symbol
+    // (the map's distance in its own points: as drawn at this zoom, now that the layout is the map's,
+    // but never further than at the map's printed size, 12 px for its 6.9 pt names)
+    const ptPx = rec?.pt ? Math.min(rec.pt * (12 / 6.91), net.mapLines ? (rec.pt * MAP_KM_PER_PT) / (state.wpp || 1) : Infinity) : 0;
+    // where the map puts it; if that covers a symbol (another station's, or its own long oval) a
+    // little further out, then the other side; otherwise it waits until zoomed in
+    let x0, y0, x1, y1, nx, ny, ok = false;
+    // (another side only when close in, where there is room: further out a name waits rather than
+    // move away from the map's place)
+    const steps = [[ux, uy, 0], [ux, uy, 8], [ux, uy, 16], [ux, uy, 26], [ux, uy, 36]];
+    if (dist < 12) {
+      const sides = [[-ux, -uy], [-uy, ux], [uy, -ux]];
+      for (const [px, py] of sides) for (const extra of [0, 8, 20]) steps.push([px, py, extra]);
+    }
+    for (const [vx, vy, extra] of steps) {
+      const reach = Math.max(ptPx, dotPx + 3 + Math.abs(vx) * w / 2 + Math.abs(vy) * h / 2) + extra;
+      let cx = ax + vx * reach;
+      // a name just past the edge of the screen is nudged back in rather than hidden
+      cx = Math.min(Math.max(cx, w / 2 + 2), innerWidth - w / 2 - 2);
+      const cy = ay + vy * reach;
+      x0 = cx - w / 2; y0 = cy - h / 2; x1 = x0 + w; y1 = y0 + h;
+      nx = Math.max(x0, Math.min(ax, x1)); ny = Math.max(y0, Math.min(ay, y1));
+      l.why = 'dot';
+      if (Math.abs(cx - (ax + vx * reach)) > w / 2) { l.why = 'edge'; continue; }
+      let hit = false;
+      for (const [dx, dy] of dotScreen) {
+        if (dx > x0 - dotPx + 1 && dx < x1 + dotPx - 1 && dy > y0 - dotPx + 1 && dy < y1 + dotPx - 1 && Math.hypot(Math.max(x0, Math.min(dx, x1)) - dx, Math.max(y0, Math.min(dy, y1)) - dy) < dotPx - 1) { hit = true; break; }
+      }
+      if (hit) continue;
+      l.why = 'overlap';
+      if (placedLabels.some((r) => x0 < r[2] && x1 > r[0] && y0 < r[3] && y1 > r[1])) continue;
+      l.why = ''; ux = vx; uy = vy; ok = true; break;
+    }
+    if (!ok) { showLabel(l, false); continue; }
+    placedLabels.push([x0, y0, x1, y1]);
+    // lined up toward its station, as on the map
+    const align = ux < -0.35 ? 'right' : ux > 0.35 ? 'left' : 'center';
+    if (l.align !== align) { l.align = align; el.style.textAlign = align; }
     showLabel(l, true);
     el.style.opacity = alpha;
-    el.style.transform = borough
-      ? `translate(${sx}px, ${sy}px) translate(-50%, -50%)`
-      : `translate(${at[0]}px, ${at[1]}px)`;
+    el.style.transform = `translate(${x0.toFixed(1)}px, ${y0.toFixed(1)}px)`;
+    // a name the map sets well away from its symbol is joined to it by a thin line, as on the map
+    if (rec?.gap > 0) {
+      if (!l.leader) { l.leader = document.createElement('div'); l.leader.className = 'leader'; el.parentNode.appendChild(l.leader); }
+      const sx2 = ax + ux * (dotPx + 1), sy2 = ay + uy * (dotPx + 1), len = Math.max(0, Math.hypot(nx - sx2, ny - sy2) - 2);
+      l.leader.style.display = len > 4 ? '' : 'none';
+      l.leader.style.width = len.toFixed(1) + 'px';
+      l.leader.style.transform = `translate(${sx2.toFixed(1)}px, ${sy2.toFixed(1)}px) rotate(${Math.atan2(ny - sy2, nx - sx2)}rad)`;
+    }
   }
 }
 
@@ -1376,81 +1573,84 @@ function renderDetails() {
   if (!sel) { el.hidden = true; return; }
   const now = Date.now() / 1000;
   el.hidden = false;
+  // Cards follow the 1970 NYCTA manual and today's MTA signs (docs/design/STANDARDS.md): a white-on-
+  // black name band, one message per block, bullet then "to" terminal then minutes, the MTA's own
+  // direction words, alerts in their own panel. Each opens short; "All ..." shows everything.
+  const close = '<button class="close" aria-label="Close">×</button>';
+  const more = (text) => `<button class="more" data-more>${text}</button>`;
+  const when = (t) => (t - now < 60 ? 'now' : `${Math.floor((t - now) / 60)} min`);
   if (sel.kind === 'station') {
     const st = complexOf(sel.id);
     const arr = stationArrivals(sel.id, now);
     const ids = [...st.ids];
-    // alerts that name this station, with the direction they affect
     const here = state.alerts.filter((a) => ids.some((i) => a.stops.has(i)));
-    const dirOf = (a) => { const ds = new Set(ids.map((i) => a.stops.get(i)).filter(Boolean)); return ds.size === 1 ? [...ds][0] : 'both'; };
     const lineAlerts = state.alerts.filter((a) => !here.includes(a) && !a.planned && a.rank >= 24 && st.routes.some((r) => a.routes.has(r)));
-    const dirBlock = (d) => `<div class="dir">${DIR_LABEL[d]}</div><table>${arr[d].slice(0, 8).map((x) => arrivalRow(x, now)).join('') || '<tr><td class="muted">No trains in the next 45 min</td></tr>'}</table>`;
-    const staleNote = isStale() ? '<div class="sub"><span class="stale">Live times may not be real time</span></div>' : '';
+    const alerts = [...here, ...lineAlerts];
+    const elevators = state.outages ? ids.flatMap((i) => state.outages.current.get(i) || []).filter((o) => o.type === 'EL') : [];
+    // one block per platform direction, headed in the MTA's words ("Uptown", "Queens"); where the
+    // MTA's word is a compass point or missing, the block is headed by where its trains go
+    const blocks = new Map();
+    for (const d of ['N', 'S']) {
+      for (const x of arr[d]) {
+        let label = net.stations.get(x.s.parent)?.dirLabel?.[d] || '';
+        if (!label || /^(north|south)bound$|^last stop$/i.test(label)) label = 'To ' + destName(x.t);
+        if (!blocks.has(label)) blocks.set(label, new Map());
+        const g = blocks.get(label), k = x.t.route.replace(/X$/, '') + '|' + destName(x.t); // express and local together
+        if (!g.has(k)) g.set(k, []);
+        g.get(k).push(x);
+      }
+    }
+    const perBlock = state.more ? 8 : blocks.size > 2 ? 2 : 3;
+    const order = [...blocks].sort((a, b) => b[1].size - a[1].size); // the main platforms first
+    const row = (xs) => `<div class="row click" data-trip="${esc(xs[0].t.id)}">${bullet(xs[0].t.route, 'sm')}<span class="dest">to ${esc(destName(xs[0].t))}${xs[0].t.delayed ? ' <span class="tag bad">delayed</span>' : ''}</span><span class="tm"><b>${when(xs[0].s.arr)}</b>${xs[1] ? `<span>then ${when(xs[1].s.arr)}</span>` : ''}</span></div>`;
+    const blockHtml = order.map(([label, g]) => `<div class="band">${esc(label)}</div>${[...g.values()].slice(0, perBlock).map(row).join('')}`).join('')
+      || '<div class="row muted">No trains in the next 45 min</div>';
+    const alertBox = (a) => `<div class="notice">${a.routes.size ? [...a.routes].filter((r) => net.routes[r]).slice(0, 4).map((r) => bullet(r, 'xs')).join('') : ''}<span><b>${esc(a.type)}</b>${a.period ? ' · ' + esc(a.period) : ''}. ${richText(a.header)}</span></div>`;
+    const lift = (o) => `<div class="lift">${isa(1)}<span>Elevator out${o.serving ? ': ' + esc(o.serving) : ''}${o.eta ? ` · back ${esc(nyDate(o.eta))}` : ''}</span></div>`;
+    const head = `<div class="sign"><div class="name"><h3>${esc(st.name)} ${isa(st.ada)}</h3>${close}</div><div class="bullets">${routesOf(st).filter((r) => !/X$/.test(r)).map((r) => bullet(r, 'sm')).join('')}</div></div>`;
+    const stale = isStale() ? '<div class="sub stale-note">Live times may not be real time</div>' : '';
     if (!state.more) {
-      // Short card (Simon, 2026-12-11: "less busy"): one row per line and destination with its
-      // next times, three per direction; alerts and elevators as chips; the rest behind "All trains".
-      const alertRoutes = [...new Set([...here, ...lineAlerts].flatMap((a) => [...a.routes]).filter((r) => st.routes.includes(r)))];
-      const out = state.outages ? [...st.ids].flatMap((i) => state.outages.current.get(i) || []).filter((o) => o.type === 'EL').length : 0;
-      const chips = [
-        here.length || lineAlerts.length ? `<button class="chip warn" data-more>⚠ ${alertRoutes.length ? 'Alerts on ' + alertRoutes.slice(0, 4).map((r) => esc(net.routes[r]?.short || r)).join(' ') : 'Service alerts'}</button>` : '',
-        out ? `<button class="chip" data-more>${out} elevator${out > 1 ? 's' : ''} out</button>` : '',
-      ].join('');
-      const groups = (d) => {
-        const g = new Map();
-        for (const x of arr[d]) {
-          const k = x.t.route + '|' + destName(x.t);
-          if (!g.has(k)) g.set(k, []);
-          if (g.get(k).length < 3) g.get(k).push(x);
-        }
-        return [...g.values()].slice(0, 3);
-      };
-      const groupRow = (xs) => `<tr class="click" data-trip="${esc(xs[0].t.id)}"><td class="b">${bullet(xs[0].t.route, 'sm')}</td><td>${esc(destName(xs[0].t))}${xs[0].t.delayed ? ' <span class="tag bad">delayed</span>' : ''}</td><td class="t">${xs.map((x, i) => { const m = x.s.arr - now < 60 ? 'now' : mins(x.s.arr, now); return i ? m.replace(' min', '') : `<b>${m.replace(' min', '')}</b>`; }).join(', ')}${xs.at(-1).s.arr - now < 60 ? '' : ' min'}</td></tr>`;
-      const shortDir = (d) => `<div class="dir">${DIR_LABEL[d]}</div><table>${groups(d).map(groupRow).join('') || '<tr><td class="muted">No trains in the next 45 min</td></tr>'}</table>`;
-      setCard(el, `
-        <div class="head"><div><h3>${esc(st.name)} ${isa(st.ada)}</h3>${chips ? `<div class="chips">${chips}</div>` : ''}</div><button class="close" aria-label="Close">×</button></div>
-        ${shortDir('N')}${shortDir('S')}${staleNote}
-        <button class="more" data-more>All trains and station info ⌄</button>`);
+      setCard(el, `${head}${blockHtml}${stale}${alerts.slice(0, 2).map(alertBox).join('')}${elevators.slice(0, 2).map(lift).join('')}${more('All trains and station info')}`);
       return;
     }
-    setCard(el, `
-      <div class="head"><div><h3>${esc(st.name)} ${isa(st.ada)}</h3><div class="sub">${routeBullets(st)}</div></div><button class="close" aria-label="Close">×</button></div>
+    setCard(el, `${head}
       ${WIDGETS ? `<div class="acts"><button class="act ghost" id="widget-station">${widgetStation && complexOf(widgetStation) === st ? '★ On your widget' : '☆ Show on widget'}</button></div>` : ''}
-      ${dirBlock('N')}${dirBlock('S')}
-      <div class="sub" style="margin-top:6px">Live from MTA feeds${state.newest ? ' · ' + freshText() : ''}${isStale() ? ' · <span class="stale">may not be real time</span>' : ''}</div>
+      ${blockHtml}${stale}
+      <div class="sub" style="margin:6px 0">Live from MTA feeds${state.newest ? ' · ' + freshText() : ''}</div>
       ${accessibilityHtml(st)}
-      ${here.length || lineAlerts.length ? `<div class="dir">Service alerts</div>${here.slice(0, 6).map((a) => alertHtml(a, ' · ' + DIR_LABEL[dirOf(a)], false)).join('')}${lineAlerts.slice(0, 3).map((a) => alertHtml(a, '', false)).join('')}` : ''}
-      <button class="more" data-more>Show less ⌃</button>`);
+      ${alerts.length ? `<div class="dir">Service alerts</div>${here.slice(0, 6).map((a) => alertHtml(a, '', false)).join('')}${lineAlerts.slice(0, 3).map((a) => alertHtml(a, '', false)).join('')}` : ''}
+      ${more('Show less')}`);
   } else {
     const t = state.trips.get(sel.id);
-    if (!t) { setCard(el, '<div class="head"><p class="muted">This trip has left the feed.</p><button class="close" aria-label="Close">×</button></div>'); return; }
-    const where = trainWhere(t);
+    if (!t) { setCard(el, `<div class="sign"><div class="name"><h3>This train has left the live feed</h3>${close}</div></div>`); return; }
     const stale = t.vehicle?.ts && state.feedTime - t.vehicle.ts > 90;
+    const next = t.stus[0];
+    const dir = (next && net.stations.get(next.parent)?.dirLabel?.[t.dir]) || '';
+    const dirText = !dir || /^(north|south)bound$|^last stop$/i.test(dir) ? (t.dir === 'N' ? 'Northbound' : 'Southbound') : dir;
+    const color = net.routes[t.route]?.color || '#888';
     const rideActs = !RIDES_ON ? '' : state.ride?.trip === t.id ? '<div class="ride-here acts"><span class="tag gold">my train</span><button class="act ghost" id="ride-send">Send link</button></div>' : '<div class="ride-here acts"><button class="act gold" id="ride-start">I\'m on this train</button><button class="act ghost" id="ride-send">Send link</button></div>';
-    const stopRow = (s, full) => `<tr class="click" data-station="${esc(s.parent)}"><td>${esc(net.stations.get(s.parent)?.name || s.stop)}${full && s.track ? ` <span class="tag">trk ${esc(s.track)}</span>` : ''}</td><td class="t">${mins(s.arr, now)}${full ? ` <span class="muted">${nyTime(s.arr).replace(/:\d\d /, ' ')}</span>` : ''}</td></tr>`;
-    const flags = `${t.delayed ? '<span class="tag bad">delayed</span>' : ''}${stale ? '<span class="tag bad">not moving</span>' : ''}`;
+    // the next stops as a strip in the line's colour, dots on the line, the transfers under each stop
+    const stop = (x) => {
+      const c = complexOf(x.parent);
+      const xfer = c ? routesOf(c).filter((r) => !/X$/.test(r) && r !== t.route.replace(/X$/, '')) : [];
+      return `<div class="stop click" data-station="${esc(x.parent)}"><span class="dot"></span><span class="nm">${esc(net.stations.get(x.parent)?.name || x.stop)}${state.more && x.track ? ` <span class="tag">trk ${esc(x.track)}</span>` : ''}</span><span class="tm"><b>${when(x.arr)}</b>${state.more ? `<span>${nyTime(x.arr).replace(/:\d\d /, ' ')}</span>` : ''}</span>${xfer.length ? `<span class="xf">${xfer.map((r) => bullet(r, 'xs')).join('')}</span>` : ''}</div>`;
+    };
+    const stops = state.more ? t.stus : t.stus.slice(0, 3);
+    const head = `<div class="sign train">${bullet(t.route, 'lg')}<div class="name"><h3>${esc(destName(t))}</h3><div class="sub">${esc(dirText)}${t.delayed ? ' · delayed' : ''}${stale ? ' · not moving' : ''}</div></div>${close}</div>`;
+    const strip = `<div class="strip" style="--line:${color}">${stops.map(stop).join('')}</div>`;
     if (!state.more) {
-      // Short card: where it is going, the next stop, three stops, the ride button; the train's ID,
-      // tracks, speed and the other stops behind "All stops" (Simon, 2026-12-11: "less busy")
-      const next = t.stus[0];
-      setCard(el, `
-        <div class="head">${bullet(t.route)}<div><h3>to ${esc(destName(t))}</h3><div class="sub">${next ? `Next: ${esc(net.stations.get(next.parent)?.name || next.stop)} ${/now/.test(mins(next.arr, now)) ? 'now' : 'in ' + mins(next.arr, now)}` : esc(where.replace(/<[^>]+>/g, ''))} ${flags}</div></div><button class="close" aria-label="Close">×</button></div>
-        <table>${t.stus.slice(0, 3).map((x) => stopRow(x, false)).join('')}</table>
-        ${t.stus.length > 3 ? `<button class="more" data-more>All ${t.stus.length} stops and train info ⌄</button>` : ''}
-        ${rideActs}`);
+      setCard(el, `${head}${strip}${t.stus.length > 3 ? more(`All ${t.stus.length} stops`) : ''}${rideActs}`);
       return;
     }
-    setCard(el, `
-      <div class="head">${bullet(t.route)}<div><h3>to ${esc(destName(t))}</h3><div class="sub">${t.dir === 'N' ? 'Northbound' : 'Southbound'} · ${esc(t.trainId || t.id)}</div></div><button class="close" aria-label="Close">×</button></div>
+    const v = trainView.get(t.id);
+    setCard(el, `${head}${strip}
+      <div class="sub" style="margin:8px 0">${esc(t.trainId || t.id)} · ${t.assigned ? 'assigned' : 'unassigned'} · ${trainWhere(t)}${v?.shape ? ` · about ${Math.round(v.speed * 3600 / mapScale(v.x, v.z))} km/h` : ''}</div>
       ${rideActs}
-      <div style="margin-bottom:6px">${t.assigned ? '<span class="tag">assigned</span>' : '<span class="tag">unassigned</span>'}${flags}</div>
-      <div class="sub" style="margin-bottom:6px">${where}${trainView.get(t.id)?.shape ? ` · est. ${Math.round(trainView.get(t.id).speed * 3600 / mapScale(trainView.get(t.id).x, trainView.get(t.id).z))} km/h` : ''}</div>
-      <table>${t.stus.map((x) => stopRow(x, true)).join('')}</table>
       <div class="acts"><button class="act" id="follow">${state.follow ? 'Stop following' : 'Follow train'}</button></div>
-      <button class="more" data-more>Show less ⌃</button>`);
+      ${more('Show less')}`);
   }
 }
 
-/** Where a train is, in words: between two stations, stopped at one, or waiting to depart. */
 function trainWhere(t) {
   const v = trainView.get(t.id)?.pos;
   const name = (id) => `<b>${esc(net.stations.get(id)?.name || id)}</b>`;
@@ -2304,7 +2504,6 @@ for (const [el, other] of [[menuEl, serviceEl], [serviceEl, menuEl]]) {
 canvas.addEventListener('pointerdown', () => { if (narrow()) menuEl.open = serviceEl.open = false; });
 
 // ---------- controls ----------
-$('#spacing').addEventListener('input', (e) => { state.spacing = +e.target.value; layoutLines(); updatePath(); });
 $('#show-trains').addEventListener('change', (e) => { state.showTrains = e.target.checked; });
 $('#show-labels').addEventListener('change', (e) => { state.showLabels = e.target.checked; });
 $('#show-waiting').addEventListener('change', (e) => { state.showWaiting = e.target.checked; });
@@ -2324,16 +2523,28 @@ function renderLiveStatus() {
   setStatus(`${state.moving} trains running · ${freshText()}${stale ? ' · may not be real time' : ''}${errs}`,
     state.feedErrors.length === TRIP_FEED_NAMES.length ? 'error' : stale ? 'live stale' : 'live');
 }
-// The trips and alerts, every 5 s. Feeds that have not changed are not decoded again, and when no
-// trip feed changed there is nothing to redraw (the trains keep driving on the last data).
+// The trips and alerts, once per MTA publish: the relay says how long until the next copy is out
+// (about every 10 s, src/feed-bundle.js) and the next fetch is planned for just then, so the map is
+// within about 1-2 s of each publish. Without that answer (or after a failure) it asks every 5 s.
+// Feeds that have not changed are not decoded again, and when no trip feed changed there is
+// nothing to redraw (the trains keep driving on the last data).
+let liveGap = LIVE_REFRESH_MS; // ms from the start of the last fetch to the next one
+let liveTimer = 0;
 async function refreshLive() {
+  const t0 = Date.now();
   let live;
   try {
     live = await fetchLive();
+    liveGap = planLiveGap(live.nextIn, Date.now() - t0, LIVE_REFRESH_MS);
   } catch (err) {
+    liveGap = LIVE_REFRESH_MS;
     console.error(err);
     setStatus('Realtime feeds unavailable: ' + err.message, 'error');
     return;
+  } finally {
+    // the 1 s refresh tick is too coarse for this: wake exactly when the next fetch is due
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(runRefreshes, Math.max(0, t0 + liveGap - Date.now()) + 5);
   }
   if (live.alerts) applyAlerts(live.alerts);
   if (live.trips) applyTrips(live.trips);
@@ -2400,6 +2611,7 @@ async function refreshOutages() {
 const HIDDEN_RIDE_REFRESH_MS = 60_000;
 const refreshes = [];
 const rideAlertsPending = () => { const r = state.ride; return !!(r && !r.ended && !r.shared && r.dest && !r.arrived); };
+// ms: the gap between calls, or a function returning it (read at each check)
 function refreshEvery(fn, ms, hiddenMs = () => 0) { refreshes.push({ fn, ms, hiddenMs, last: Date.now() }); }
 let wasHidden = document.visibilityState === 'hidden';
 function runRefreshes() {
@@ -2407,7 +2619,7 @@ function runRefreshes() {
   if (wasHidden && !hidden) onReturn();
   wasHidden = hidden;
   for (const r of refreshes) {
-    const gap = hidden ? r.hiddenMs() : r.ms;
+    const gap = hidden ? r.hiddenMs() : typeof r.ms === 'function' ? r.ms() : r.ms;
     if (gap && now - r.last >= gap) { r.last = now; r.fn(); }
   }
 }
@@ -2449,7 +2661,10 @@ function updateZoom() {
   state.zoomK = k;
   state.wpp = wpp;
   // far out, parallel services touch like the map's bands, and lines never get thinner than ~3 px
-  tubeRadius.value = Math.max(Math.min(0.065, Math.max(0.008, 0.022 * k)), wpp * (innerWidth <= 760 ? 2.2 : 3.0));
+  // along the map's own lines the line is as wide as printed (3 pt strokes, side by side and touching),
+  // so the bundles stay solid however close you go
+  const minR = net?.mapLines ? 1.5 * MAP_KM_PER_PT : 0;
+  tubeRadius.value = Math.max(minR, Math.min(0.065, Math.max(0.008, 0.022 * k)), wpp * (innerWidth <= 760 ? 2.2 : 3.0));
   scene.fog.near = Math.max(45, dist * 1.3);
   scene.fog.far = scene.fog.near + 75;
   layoutStations();
@@ -2518,6 +2733,7 @@ function tick() {
 
 async function start() {
   net = await loadNetwork();
+  VMAX = 0.025 * MAX_MAG;
   for (const [color, ids] of Object.entries(MAP_COLORS)) {
     for (const id of ids) if (net.routes[id]) Object.assign(net.routes[id], { color, text: color === '#f8d64f' ? '#000000' : '#ffffff' });
   }
@@ -2558,9 +2774,9 @@ async function start() {
   setStatus('Connecting to MTA feeds…');
   refreshOutages();
   await initProtos();
-  await refreshLive();
   refreshEvery(refreshOutages, OUTAGE_REFRESH_MS);
-  refreshEvery(refreshLive, LIVE_REFRESH_MS, () => (rideAlertsPending() ? HIDDEN_RIDE_REFRESH_MS : 0));
+  refreshEvery(refreshLive, () => liveGap, () => (rideAlertsPending() ? HIDDEN_RIDE_REFRESH_MS : 0)); // first, so the gap counts from this fetch
+  await refreshLive();
   setInterval(runRefreshes, 1000);
   document.addEventListener('visibilitychange', runRefreshes);
 }

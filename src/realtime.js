@@ -62,9 +62,10 @@ export async function fetchTrips() {
 /**
  * The live data in one request (`?feed=bundle`, src/feed-bundle.js): the seven trip feeds and the
  * alerts, with only the feeds that changed since the last call. Feeds that did not change are not
- * decoded again. Returns {trips, alerts}: trips as fetchTrips gives them, or null when no trip
- * feed changed or failed since the last call (nothing to redraw); alerts as fetchAlerts gives
- * them, or null when unchanged. Throws when the request fails.
+ * decoded again. Returns {trips, alerts, nextIn}: trips as fetchTrips gives them, or null when no
+ * trip feed changed or failed since the last call (nothing to redraw); alerts as fetchAlerts gives
+ * them, or null when unchanged; nextIn: ms until the MTA's next copy is out (the relay's
+ * X-Feed-Next), or null when the relay did not say. Throws when the request fails.
  */
 const live = new Map(); // feed name -> {ver, msg}
 let liveFailed = '';
@@ -73,6 +74,8 @@ export async function fetchLive() {
   const url = BUNDLE_URL + (have.size ? '&have=' + encodeURIComponent(haveParam(have)) : '');
   const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) throw new Error(`live data → HTTP ${res.status}`);
+  const nextHeader = res.headers.get('X-Feed-Next');
+  const nextIn = nextHeader != null && /^\d+$/.test(nextHeader) ? Number(nextHeader) : null;
   const got = new Set(), changed = new Set();
   for (const { name, ver, bytes } of decodeBundle(new Uint8Array(await res.arrayBuffer()))) {
     got.add(name);
@@ -89,6 +92,7 @@ export async function fetchLive() {
   return {
     trips: tripsChanged ? tripsFromMessages(TRIP_FEED_NAMES.map((n) => live.get(n)?.msg || null)) : null,
     alerts: changed.has('alerts') ? normalizeAlerts(live.get('alerts').msg) : null,
+    nextIn,
   };
 }
 
@@ -158,6 +162,7 @@ export function tripsFromMessages(messages) {
  * approaching or standing at (as in v1) and `past` holds the stops already made, whose times
  * are actual. The VehiclePosition says which stop is current; without one, fall back to time.
  */
+export const LEFT_GRACE = 60; // s past a stop's departure time before the train counts as gone
 export function splitPastStops(t, now) {
   const all = t.stus;
   let i = -1;
@@ -165,7 +170,11 @@ export function splitPastStops(t, now) {
     i = all.findIndex((s) => s.stop === t.vehicle.stop && (t.vehicle.seq < 0 || s.seq < 0 || s.seq === t.vehicle.seq));
     if (i < 0) i = all.findIndex((s) => s.stop === t.vehicle.stop);
   }
-  if (i < 0) i = all.findIndex((s) => (s.dep || s.arr) >= now - 30);
+  // The VehiclePosition of a B Division train (B D F M N Q R W, A C E, G, J Z, L) is only updated as
+  // it passes signals, and can say "stopped at" a station minutes after the train has left. When
+  // the stop times say a later stop is next, they win (riders saw the D a full station ahead).
+  const byTime = all.findIndex((s) => (s.dep || s.arr) >= now - LEFT_GRACE);
+  if (i < 0 || (byTime > i)) i = byTime;
   if (i < 0) i = all.length; // every stop is behind the train: the trip is over
   t.past = all.slice(0, i);
   t.stus = all.slice(i);
