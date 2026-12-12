@@ -622,6 +622,9 @@ export async function loadNetwork() {
     elevators: net.elevators || {}, meta: net.meta || {},
     stations, complexes, shapes, patterns, byRoute, ground, stationXY, complexOf, mapLabels: net.mapLabels, mapLines: snapped,
     mapGround: WARP && snapped ? mapGround : null,
+    // the official map's own coloured strokes by colour group (world km), for the strands no route
+    // pattern draws (express strands, second strands of a bundle)
+    mapStrokes: WARP && snapped ? mapLines?.lines || null : null,
   };
 }
 

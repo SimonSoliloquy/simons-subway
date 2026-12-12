@@ -564,6 +564,53 @@ function buildLines() {
   buildCrossings();
   buildLineSet(net.lines, 'day');
   buildLineSet(net.nightLines || {}, 'night');
+  buildMapStrands();
+}
+// The official map draws every strand of a bundle, express ones too (the B·D's second strand to
+// Fordham Rd, the 7 express, the 6 express in the Bronx, Queens Blvd's four stripes). Strokes of the
+// map no route pattern runs on are drawn on the day map in their colour, as printed.
+const STROKE_ROUTE = { 123: '1', 456: '4', 7: '7', ACE: 'A', BDFM: 'B', NQRW: 'N', JZ: 'J', L: 'L', G: 'G', S: 'GS' };
+function buildMapStrands() {
+  if (!net.mapStrokes) return;
+  // where the day lines already run: a coarse grid of their points
+  const CELL = 0.05, cov = new Set(), key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+  for (const [, parts] of routeOffsetLines.day) for (const { flat } of parts) {
+    for (let i = 0; i + 3 < flat.length; i += 2) {
+      const dx = flat[i + 2] - flat[i], dz = flat[i + 3] - flat[i + 1], n = Math.ceil(Math.hypot(dx, dz) / (CELL / 2));
+      for (let k = 0; k <= n; k++) cov.add(key(flat[i] + (dx * k) / n, flat[i + 1] + (dz * k) / n));
+    }
+  }
+  const near = ([x, z]) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) if (cov.has(`${cx + a},${cz + b}`)) return true; return false; };
+  const covered = (x, z) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (cov.has(`${cx + a},${cz + b}`)) return true; return false; };
+  for (const [k, strokes] of Object.entries(net.mapStrokes)) {
+    const route = STROKE_ROUTE[k], group = lineSets.day.get(route), mat = routeMats.get(route);
+    if (!group || !mat) continue;
+    for (const pl of strokes) {
+      // densify, then keep the runs (over 0.25 km) that no day line covers
+      const pts = [];
+      for (let i = 0; i + 3 < pl.length; i += 2) {
+        const dx = pl[i + 2] - pl[i], dz = pl[i + 3] - pl[i + 1], n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.04));
+        for (let j = 0; j < n; j++) pts.push([pl[i] + (dx * j) / n, pl[i + 1] + (dz * j) / n]);
+      }
+      pts.push([pl[pl.length - 2], pl[pl.length - 1]]);
+      let run = [];
+      const flush = () => {
+        if (run.length > 6) {
+          const flat = new Float32Array(run.flat()), cum = new Float32Array(run.length);
+          for (let i = 1; i < run.length; i++) cum[i] = cum[i - 1] + Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]);
+          // a strand of the network leaves it and joins it again (express strands, second strands);
+          // strokes that touch it at most once are the legend's samples, PATH and the like
+          if (cum[cum.length - 1] > 0.25 && near(run[0]) && near(run[run.length - 1])) {
+            const geo = trunkTube({ pts: flat, cum }, 0, run.length - 1, 1, route);
+            if (geo) group.add(new THREE.Mesh(geo, mat));
+          }
+        }
+        run = [];
+      };
+      for (const p of pts) { if (covered(p[0], p[1])) { if (run.length) { run.push(p); flush(); } } else run.push(p); }
+      flush();
+    }
+  }
 }
 
 // Station symbols as on the MTA map: one per trunk line at each station. A black dot is a local
@@ -789,7 +836,7 @@ function layoutStations() {
     nodeList.pairs = [];
     for (const ids of byC.values()) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) nodeList.pairs.push([ids[i], ids[j]]);
   }
-  for (const n of nodeList) n.shrink = 1;
+  for (const n of nodeList) { n.shrink = 1; n.big = undefined; }
   nodeList.pairs.forEach(([a, b]) => {
     const A = nodeList[a], B = nodeList[b];
     if (A.white === B.white) return;
@@ -826,6 +873,18 @@ function layoutStations() {
     let th;
     // the official map's own oval here, when it has one: its angle exactly
     const pill = officialPill(cx, cz);
+    const white0 = ms.some((n) => n.white);
+    if (!pill && net.mapGround) {
+      // no oval on the map here: a white stop is one round circle over its strands (Times Sq, DeKalb
+      // Av), black stops stay one round dot per strand, as printed
+      if (white0) {
+        let ext = 0;
+        for (const n of ms) ext = Math.max(ext, Math.hypot(n.x - cx, n.z - cz));
+        const y = Math.max(...ms.map((n) => n.y));
+        ms.forEach((n, i) => { n.x = cx; n.z = cz; n.y = y; n.white = true; n.big = i === 0 ? Math.max(1, (ext + r * 0.9) / (r * kExpress)) : 0; });
+      }
+      continue;
+    }
     if (pill) th = pill[2];
     else if (Math.hypot(vx, vz) / ms.length > 0.85) th = Math.atan2(vz, vx);
     else th = Math.round((0.5 * Math.atan2(2 * sxz, sxx - szz)) / (Math.PI / 4)) * (Math.PI / 4);
@@ -842,12 +901,14 @@ function layoutStations() {
   nodeList.forEach((n, i) => {
     const y = n.y;
     const dim = state.ada && n.st.ada === 0; // non-accessible: a small grey dot
-    const rad = dim ? r * 0.8 : r * (n.white ? kExpress : kLocal * n.shrink);
+    const big = n.big ?? 1;
+    const rad = dim ? r * 0.8 : r * (n.white ? kExpress * (big || 1) : kLocal * n.shrink);
     m.compose(p.set(n.x, y, n.z), q, s.set(rad, t, rad));
     nodeMesh.setMatrixAt(i, m);
     nodeMesh.setColorAt(i, dim ? _grey : _ink);
     if (n.white && !dim) {
-      m.compose(p.set(n.x, y + t * 0.5, n.z), q, s.set(r * kInner, t, r * kInner));
+      const ri = r * kInner + r * kExpress * ((big || 1) - 1);
+      m.compose(p.set(n.x, y + t * 0.5, n.z), q, s.set(ri, t, ri));
       nodeInner.setMatrixAt(w++, m);
     }
   });
@@ -862,7 +923,8 @@ function layoutStations() {
     const dx = B.x - A.x, dz = B.z - A.z, len = Math.hypot(dx, dz);
     if (len < 1e-6) return;
     q.setFromAxisAngle(up, -Math.atan2(dz, dx));
-    m.compose(p.set((A.x + B.x) / 2, Math.max(A.y, B.y) - t * 0.4, (A.z + B.z) / 2), q, s.set(len, t, r * 0.55));
+    // a hairline, as printed
+    m.compose(p.set((A.x + B.x) / 2, Math.max(A.y, B.y) - t * 0.4, (A.z + B.z) / 2), q, s.set(len, t, Math.max(r * 0.22, (state.wpp || 0) * 1.4)));
     linkOuter.setMatrixAt(nl, m);
     linkOuter.setColorAt(nl, state.ada ? _grey : _ink);
     nl++;
@@ -936,9 +998,7 @@ function buildLabels() {
     host.appendChild(el);
     labelEls.push({ el, shown: false, ...item });
   };
-  if (net.mapGround) {
-    for (const p of net.mapGround.places) if (p.kind === 'borough') add({ borough: { name: p.lines.join(' '), pos: p.pos } });
-  } else for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
+
   // One label per station complex (Union Sq's three platforms would otherwise be labelled three
   // times), for every station. Major stations show from further out; the rest appear as you
   // zoom in. Busier stations are placed first and a label that would overlap one already
@@ -986,7 +1046,12 @@ function buildLabels() {
     ctx.font = `700 10px ${FONT}`;
     add({ ...item, w: Math.max(nw, ctx.measureText(labelRoutes(item.st)).width + 14) + 4, h: item.lines.length * 13 + 12 });
   }
-  // the official map's neighbourhood, water and park names, after the station names so a station's
+  // borough names next, then the official map's neighbourhood, water and park names, after the
+  // station names so a station's name always wins the space
+  if (net.mapGround) {
+    for (const p of net.mapGround.places) if (p.kind === 'borough') add({ borough: { name: p.lines.join(' '), pos: p.pos } });
+  } else for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
+  // (the official map's neighbourhood, water and park names, after the station names so a station's
   // name always wins the space (the map's type sizes: 12 px for its 6.9 pt station names)
   for (const p of net.mapGround?.places || []) {
     if (p.kind === 'borough') continue;
@@ -1078,6 +1143,13 @@ function updateLabels() {
     if (_v.z > 1 || alpha <= 0 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { l.why = "view"; showLabel(l, false); continue; }
     const sx = ((_v.x + 1) / 2) * innerWidth, sy = ((1 - _v.y) / 2) * innerHeight;
     if (borough) {
+      // over open ground only, as printed: not over station names or symbols
+      const bw = l.bw || (l.bw = el.offsetWidth || borough.name.length * 15), bh = 30;
+      const x0 = sx - bw / 2, y0 = sy - bh / 2, x1 = x0 + bw, y1 = y0 + bh;
+      let dots = 0;
+      for (const [dx, dy] of dotScreen) if (dx > x0 && dx < x1 && dy > y0 && dy < y1) dots++;
+      if (dots > 1 || placedLabels.some((q) => x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1])) { showLabel(l, false); continue; }
+      placedLabels.push([x0, y0, x1, y1]);
       showLabel(l, true);
       el.style.opacity = alpha;
       el.style.transform = `translate(${sx}px, ${sy}px) translate(-50%, -50%)`;
@@ -1097,14 +1169,17 @@ function updateLabels() {
     const ax = ((_lb.x + 1) / 2) * innerWidth, ay = ((1 - _lb.y) / 2) * innerHeight;
     let ux = ((_lb2.x + 1) / 2) * innerWidth - ax, uy = ((1 - _lb2.y) / 2) * innerHeight - ay;
     const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
-    const w = l.w, h = l.h, dotPx = gap - 4;
+    const dotPx = gap - 4;
+    let x0, y0, x1, y1, nx, ny, ok = false;
+    // the name at its size, or a size smaller when that does not fit (more names, as on the map)
+    for (const k of [1, 0.8]) {
+    const w = l.w * k, h = l.h * k;
     // never closer than just clear of the symbol
     // (the map's distance in its own points: as drawn at this zoom, now that the layout is the map's,
     // but never further than at the map's printed size, 12 px for its 6.9 pt names)
     const ptPx = rec?.pt ? Math.min(rec.pt * (12 / 6.91), net.mapLines ? (rec.pt * MAP_KM_PER_PT) / (state.wpp || 1) : Infinity) : 0;
     // where the map puts it; if that covers a symbol (another station's, or its own long oval) a
     // little further out, then the other side; otherwise it waits until zoomed in
-    let x0, y0, x1, y1, nx, ny, ok = false;
     // (another side only when close in, where there is room: further out a name waits rather than
     // move away from the map's place)
     const steps = [[ux, uy, 0], [ux, uy, 8], [ux, uy, 16], [ux, uy, 26], [ux, uy, 36]];
@@ -1130,6 +1205,8 @@ function updateLabels() {
       l.why = 'overlap';
       if (placedLabels.some((r) => x0 < r[2] && x1 > r[0] && y0 < r[3] && y1 > r[1])) continue;
       l.why = ''; ux = vx; uy = vy; ok = true; break;
+    }
+    if (ok) { if (l.small !== (k < 1)) { l.small = k < 1; el.classList.toggle('small', l.small); } break; }
     }
     if (!ok) { showLabel(l, false); continue; }
     placedLabels.push([x0, y0, x1, y1]);

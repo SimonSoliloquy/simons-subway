@@ -1,133 +1,49 @@
-# Map check, round 11: Simon's Subway against the MTA map
+# Map check, round 12: Simon's Subway against the MTA map
 
-Date: 2026-12-11. Nothing in the code or data was changed. This replaces the round-10 report. Round 11 checks the build with 40 more stations pinned to their own dots (PINS in `scripts/build_map_labels.py`) and one shared drawn path for both directions between two stations.
+Date: 2026-12-12. Nothing in the code or data was changed. This replaces the round-11 report. Round 12 checks the build where land, water, parks and airports come from the official PDF fills (`public/data/mapground.json`), the official place names are drawn, trains are flat capsules, transfer ovals take the official angle, and local dots shrink when zoomed out.
 
-Verdict: **better again, still not CLEAN.** All 7 "wrong spot along its own line" items of round 10 (ranked 1a to 1g) are fixed, so are the A lens over Jamaica Bay and the brown J/Z lens. What remains is mostly the same kind of fault in places no PIN has reached yet: three chains of stations drawn one dot off (Lefferts A, 1 train at Columbia, Beach 67/60 St), one-dot confusion at 5 Av (7) / Grand Central shuttle, and about a dozen stations 0.3 to 0.9 km along the line from their dot.
+Verdict: **much closer in shape, still not CLEAN.** Ground is right: coastlines (Coney Island, Rockaways, Jamaica Bay, Bay Ridge), the rivers, Harlem River, parks and JFK/LaGuardia match the PDF with no cuts or holes seen. Station positions that were pinned in round 11 are all on their dots (Lefferts, Columbia, 5 Av/Grand Central, Beach 67/60 all fixed). What is left is mostly (a) second/express strands of the official map that the app does not draw, (b) the kind of transfer symbol (official round white dots drawn as ovals; local dots on parallel strands drawn as long capsules), (c) many station names and a handful of place names missing, and (d) a few trains on a line of another colour.
 
 ## Method
-- Official: `inspiration/mta-subway-map-2026-12.png` (px = x*4135/1440.77, py = (1741.93-y)*4135/1440.77 for PDF points). Crops with Pillow, with every app symbol overlaid as a red cross (its position mapped back to PDF points with a local affine fit from its 14 nearest pinned stations) and every `maplabels.json` X,Y as a blue ring: `inspiration/mapcheck/official-r11-s-*.png` (29 crops).
-- Official symbols: the 633 filled shapes (black/white dots) read from the PDF with the shape code of `build_map_labels.py` (copied to a scratch script; the repo script was not run). Used as "the official dots".
-- App: dev build `localhost:5191`, Browser pane tab "seed", phone layout (375x812), reloaded, waited for `nodes.day.length` (576) plus 3 s, camera aimed with `controls.target` and `camera.position = (x, H, z + 0.4 H)`, frames driven with `step()`, 2.5 s wait. Screenshots of the app page only: `inspiration/mapcheck/app-r11-*.jpg` (20; `hNN` is the camera height). The viewport was reset to desktop at the end. `net.mapLines.misses` is `[]`.
-- Check 1 (stroke distance): each of the 576 symbols to the nearest stroke of its colour group in `public/data/maplines.json`; listed at 0.15 km or more.
-- Check 2 (order/spacing): over all 335 patterns, every triple a-b-c whose direction reverses (cos below -0.3), every consecutive pair closer than 0.2 km, every pair of different complexes closer than 0.25 km, and every consecutive pair whose app length differs by more than 0.35 km from the official dots' PDF distance (0.032 km per point).
-- Check 3 (NEW, neighbour comparison): (a) every symbol's nearest official dot, against the dot its station's `maplabels.json` X,Y names; (b) every official station dot that has no app symbol within 5 points ("a dot with nobody on it"); (c) shapes claimed by more than one station; (d) the sequence of stations along each line, dot by dot, for 1, 2, 3, 5, A (Lefferts, Far Rockaway), and the lines of the suspects. Each suspect was then checked on a crop of the official PNG and on the app. **Important finding: `maplabels.json` itself has 12 wrong X,Y entries (D08, 111, 118, A63, 415, 222, D24-235 pair, D25, 237, 724, 901, N04, H06), so a symbol sitting on the wrong dot can match its label. The "dot with nobody on it" test (b) is what catches these.**
-- Name sweep: every one of the 443 station labels at camera H 6 and H 10, centred on its station (886 samples); listed when not shown, with the program's `why`.
-- Not done: dashed rush-hour lines, Staten Island Railway and AirTrain are still not drawn (style, known).
+- Official: `inspiration/mta-subway-map-2026-12.png`; px = x*4135/1440.77, py = (1741.93-y)*4135/1440.77 for PDF points. Crops with Pillow at the same scale as the app view (width about 12.9 x camera height in PDF points), `inspiration/mapcheck/official-r12-<n>-<name>-hNN.png`.
+- App: dev build `localhost:5191`, tab "seed", viewport 375x812 (reset to desktop at the end), camera aimed by script with `controls.target = (x, 0, z)`, `camera.position = (x, H, z + 0.4 H)`, `step()` ×5, 2.5 s wait. World coords from PDF points: `x = 0.032029*X - 10.574`, `z = -0.032029*Y + 23.913` (fit of the 467 anchor stations, max error 0.59 km). Screenshots of the app page only: `inspiration/mapcheck/app-r12-<n>-<name>-hNN.jpg` (23 files; same numbers as the official crops).
+- 22 views: whole city (H114), Manhattan (H48), Fulton (H6), lower Manhattan (H14), Delancey (H8), midtown (H10), Harlem (H12), Inwood (H12), Bronx hub (H14), Bronx north 2/5/5/6 (H18), Court Sq (H10), Queens Blvd (H20), Jackson Hts (H9), Jamaica (H14), downtown Brooklyn (H10), Prospect Park/Flatbush (H16), east Brooklyn J/Z/L (H16), Coney Island (H12, H30), Brighton coast (H12), Bay Ridge (H12), Jamaica Bay (H24), Far Rockaway (H14), legend area (H22).
+- Data checks: `maplines.json` strokes vs the app drawing (BDFM crosses PDF X=300 at Y 1278.1 and 1288.9: both strands exist in the data); the 40 `pills` of `mapground.json` converted back to PDF points and named by nearest station; `net.mapLines.offColour` (17 segments) for trains on another colour; `places` (137 names) against the names on the official map.
+- Not checked: a full name sweep of all 443 labels at several zooms (done by eye per view only); Staten Island, AirTrain, dashed lines and route bullets are known gaps.
 
-## Numeric check 1: symbols against the official stroke of their colour
-Round 10: 6 symbols at 0.15 km or more. **Round 11: 5.**
+## Ranked list (most visible first)
 
-| station (GTFS id) | colour | distance |
-|---|---|---|
-| 5 Av (724, the 7) | 7 | 0.44 km (unchanged; and 1.4 km from its dot, see suspects) |
-| Court St (R28) | R | 0.27 km (unchanged) |
-| Forest Hills-71 Av (G08), E symbol | ACE | 0.26 km (was 0.40; the M/F strand is within 0.15) |
-| 51 St (630) | 456 | 0.24 km (was 0.31) |
-| Chambers St J·Z (M21) | JZ | 0.21 km (was 0.16) |
+1. **Second / express strands of the official map are not drawn at all.** The app draws only the strands a route pattern uses, and the official has extra strokes (the data has them, see Method). Examples:
+   - B·D, Harlem to the Bronx: official has two orange strands from 145 St (about X 150, Y 1250) east over the Harlem River to 161 St-Yankee Stadium (X 358, Y 1304) and a second orange pair north along the Grand Concourse (Fordham Rd D05 (377,1486) to Tremont Av D07 (377,1430), 167 St D 12 pt apart) that split and rejoin. App: one orange strand with all dots on it. Crops `official/app-r12-3-harlem-h12`, `-5-bronx-hub-h14`.
+   - 7: express strand between 74 St-Broadway (about X 735, Y 1019) and Junction Blvd 707 (788.5,1063.3), and again Junction Blvd to Mets-Willets Point 702 and Flushing (a lens). App: one purple strand. `-22-jackson-hts-h9`, `-8-queens-blvd-h20`.
+   - 5: official draws the Nereid Av 204 (452.5,1669.7) to E 180 St 213 (507.6,1441.7) stretch as a dashed green beside the red; the app draws it solid. East of E 180 St the official has red plus two green strands to 3 Av-149 St 221 (401.7,1266.5); the app has red plus one. `-6-bronx-north-h18`.
+   - 6: second (express) green strand Parkchester 608 (588,1422.5) to Hunts Point Av 613 (513.1,1315.3). `-6-bronx-north-h18`.
+   - Queens Blvd: official has four stripes (orange, yellow, orange, blue); the app has three, the top orange (the dots at Elmhurst Av G13 (758.2,992.6), Woodhaven G11 (840.7,987.9), 67 Av G09 (928.1,995.4) sit on it in the official) is missing. `-22-jackson-hts-h9`, `-8-queens-blvd-h20`.
+2. **Round official white dots are drawn as ovals; the big complex circles are ovals too.** Official dots (round, white): DeKalb Av R30 (660.2,552.2), Nevins St 234 (656,533.6), Hoyt-Schermerhorn A42 (631.1,512.8), 5 Av/53 St F12 (332.8,901.9), 125 St A/B/C/D (about 182,1190), Church Av D28 (830.9,392.1), Newkirk Plaza D31 (866.5,349.3), Franklin Av-Medgar Evers 239 (808.5,502.9), Crown Hts-Utica 250 (917.8,566.6), Sheepshead Bay D39 (1008,200.4), Brighton Beach D40 (1013.7,178.6), 3 Av-149 St 221 (401.7,1266.5). App: tilted or upright white ovals about 1.7x the length of a dot (crops `-9-downtown-bk-h10`, `-10-prospect-flatbush-h16`, `-11-coney-h12`, `-2-midtown-h10`, `-5-bronx-hub-h14`, `-3-harlem-h12`). Official: one big plain white circle (about 7 pt) at Times Sq 127 (241.5,858.7) and Grand Central 631 (358.5,858.8) and the Coney Island terminal D43 (935.8,103.9) with a thick black rim; app: a diagonal oval at Times Sq, a tall oval at Grand Central, a small tilted oval at Coney Island (`-2-midtown-h10`, `-11-coney-h12`). Note at H6 the same Fulton/Wall St dots are round, so the ovals come from the merge step.
+3. **Local dots on parallel strands are long capsules, not round dots.** Official: a round black dot 1.5x the line width. App: a black bar across both strands, 2x as long as it is wide. Everywhere two coloured strands run side by side: 2/5 trunk (Nereid 204 to Pelham Pkwy 211 (512.2,1500)), A/C/B/D in Harlem (135, 116, Cathedral, 103 St), F/G (Bergen, Carroll, Smith-9 Sts), Beach 90/98/105, 4 Av 9 St, Court Sq G22 (533.4,894). `-3-harlem-h12`, `-6-bronx-north-h18`, `-9-downtown-bk-h10`, `-7-court-sq-h10`, `-17-far-rockaway-h14`.
+4. **Station names missing where the official has them** (dot shown, no name at the zoom tested). Id (PDF X,Y), crop:
+   - Bronx: Burnside Av 409 (352.8,1438.9) `-5`; Nereid Av 204 (452.5,1669.7), 225 St 206 (452.1,1630.6), Eastchester-Dyre Av 501 (542.4,1670.5), Morrison Av-Soundview 610 (545.2,1384.9) `-6`; Marble Hill-225 St 106 (228.8,1526.1) `-4`; the 4 train's Brooklyn Bridge-City Hall 640 (364.2,594.1) and Fulton St at H14 `-1`.
+   - Manhattan: Park Place 228 (315.5,580.9), Bowery M19 (398,650.8), Spring St 638 (365.6,661.1) and A33 (290.3,661), 1 train Houston 134, Franklin 136, Cortlandt 138, Rector 139 `-1`.
+   - Queens: 90 St-Elmhurst 708 (773.1,1049.6) `-8`; Elmhurst Av G13, Woodhaven Blvd G11, 67 Av G09 `-8`; Jamaica Center G05 (1248.6,996.6), 121 St J12 (1138.9,926.1) `-18`.
+   - Brooklyn: Nostrand Av 3 248 (843.2,520), President St 241 (836.7,492.7), Winthrop St 243 (867.6,460.6), Botanic Garden S04 (800.9,486.9), Beverley Rd D29 (841.9,375.8) `-10`; Chauncey St J28 (916.2,709.1), Seneca Av M06 (861,800.9), Knickerbocker M09 (836.7,751.9), Wilson Av L20 (914.2,745.6), Myrtle-Wyckoff L17 (849.7,771) `-15`; Kings Hwy F F35 (913.4,221.8), Avenue U N N09 (924.4,177.1), Ocean Pkwy D41 (1002.3,158.6) sometimes `-11`; Rockaway Park-Beach 116 St H15 (1279.8,365.0) `-16`.
+5. **Place names missing, and place-name style.** The official has CENTRAL PARK (big blue sans caps), HARLEM, SOHO, LITTLE ITALY, UNIVERSITY HEIGHTS, MORRIS HEIGHTS (blue): none are in `mapground.json` `places` (137 names). Parks and cemeteries are blue serif on the official (Highbridge, Green-Wood, Juniper Valley, East River Park, Gateway, Dyker Beach); the app prints them in olive green serif (`-4-inwood-h12`, `-14-bay-ridge-h12`, `-21-delancey-h8`). The grey borough names (Manhattan, Queens, Brooklyn, The Bronx) are drawn over lines and over station names (Manhattan hides "103 St" and the red/blue 1 and C lines at H48; Queens/Brooklyn/The Bronx over the lines at H114): official draws them under everything (`-19-manhattan-h48`, `-0-whole-city-h114`).
+6. **Trains on a line of another colour** (`net.mapLines.offColour`, 17 segments, from the live service changes in the feed): 4 trains (green) on the red 3 strand Crown Hts-Utica 250 to New Lots Av 257 (924,566 to 1074,688); E trains (blue) on the orange F strand Jamaica-179 St F01 to Parsons Blvd F03 and on to Kew Gardens F06 (1245,1088 to 1160,~1060); F trains (orange) on the light-green G strand Bergen St F20 to Hoyt-Schermerhorn A42 to Classon G34 to Bedford-Nostrand G33 (754.6,614.2); R trains on the orange D strand 9 Av B12 to 62 St N04 to Bay Pkwy B21; D trains on the yellow 4 Av strand 59 St R41 to 36 St R36. Each is visible as a capsule of one colour on a line of another. All other trains seen were on their strand and none past a terminal. One blue capsule at 135 St B·C (about X 137, Y 1237, `-3-harlem-h12`) lies across both strands at an angle.
+7. **Trains look like transfer ovals at map zoom.** The white-rimmed capsules are the same size and rim as the official transfer ovals and, at H24 to H48, bigger than the stop dots; Hoyt St 2·3 (623.7,536.4), 4 Av/9 St and others sit under a capsule so the dot is covered (`-9-downtown-bk-h10`, `-19-manhattan-h48`).
+8. **Dot size against the line.** H12 to H16: dot 23 px, line 13 to 18 px (official 20 vs 13.5): about right. H48 (wpp 0.053): dot about 0.9 of the line width. H114 (whole city): dots 0.55 of the line, a few pixels inside the line (official: 1.5x). Line weight is 1.2 to 1.4x the official at H12 to H14 (red 18 px vs 14 px at H12). `-0-whole-city-h114`, `-19-manhattan-h48`.
+9. **Transfer connectors and ovals that differ.** Official thin black line Times Sq (241.5,858.7) to 42 St-Bryant Pk D16 (289.2,852.5) to 5 Av 724 (332.9,856.3) to Grand Central: not drawn; 5 Av (7) sits under a train at H10 (`-2-midtown-h10`). Atlantic Av long oval (official 696.1,519.9, angle -63, 8.7 pt) is about 1.25x too long (96 px vs 77 px at H10, `-9-downtown-bk-h10`); the official oval at 14 St-Union Sq, Queens Plaza, Broadway Jct, Delancey, 145 St, Forest Hills, Jackson Hts match in angle and place. Thick black connectors where the official has hairlines (Court Sq G22 to Court Sq-23 St F09, `-7-court-sq-h10`; Jackson Hts 74 St `-22`). Canal St complex: official two black dots (about 365,654) are one black bar in the app (`-1-lowermanh-h14`). Jay St-MetroTech white dot A41 (593.7,533.8): app label lies across the line (`-9`).
+10. **Labels far from their dots** (ambiguous): Coney Island-Stillwell Av is printed beside West 8 St D42 (965.6,133.5), not beside the terminal D43 (935.8,103.9) (`-11-coney-h12`); L line Jefferson St and DeKalb Av L16 (807.7,772.6) about 100 px above their dots, Bushwick Av-Aberdeen 100 px off (`-15-east-bk-jz-l-h16`); Newkirk Plaza D31 and Cortelyou Rd 100 px off their dots (`-10-prospect-flatbush-h16`); Norwood 205 St, Bay Pkwy and 18 Av float 90 px from their lines at H114 (`-0-whole-city-h114`); "Queensboro Plaza N·W·7" and "Jay St MetroTech" printed on top of the purple/blue strokes (`-7-court-sq-h10`).
+11. **Ground details.** The Pond (Central Park) has no water (label only; `-2-midtown-h10`). Newtown Creek: official band curves into the East River with a dash-dot border; app band starts about 140 px (30 pt) inland and is straighter (`-7-court-sq-h10`). JFK's south edge reaches about 0.5 km further south than the official outline above Jamaica Bay (`-17-far-rockaway-h14`). No roads/streets (white grid), PATH/LIRR/Metro-North (light-blue rails with ticks), AirTrain, bridge names, and Staten Island are absent; the whole official ground is a street map, the app's is flat: this reads as the biggest remaining "look" difference after the items above, but is a style choice.
+12. **Not drawn (known)**: route bullets (circles/squares on the lines), dashed rush-hour lines, "Rush hour peak direction" notes, vertical/rotated street and station names (the official rotates station names -45 degrees along Queens Blvd, Flatbush Av, Fort Hamilton Pkwy), accessibility/airport icons, the legend.
+13. **Overlap that remains**: E and J·Z at Jamaica Center G05/G06 still share the last 0.4 km (`-18-jamaica-h14`); the brown J curve narrower than official by a corner.
 
-Fulton St J·Z (M22) is now under 0.15 km. All 40 newly pinned stations are on their dots (0.2 to 2.4 points).
-
-## Round-10 ranked list, item by item
-1a. President St (241) on Nostrand (248): **fixed.** 241 at (836.7, 492.7), 242 Sterling at (849.8, 479.0), 248 on its dot; the 2·5 branch reads Franklin, President, Sterling, Winthrop (`app-r11-5-flatbush-h10`).
-1b. Beverly Rd (245) / Newkirk Av (246) swapped: **fixed.** Church, Beverly, Newkirk, Flatbush in order, each 0.4 to 0.5 km apart, names beside their dots (same picture).
-1c. 14 St 1·2·3 (132) on 18 St (131): **fixed.** 28 St, 23 St, 18 St, 14 St evenly spaced; 14 St is the white circle on the grey 14 St crosstown (`app-r11-2-14st-h8`).
-1d. Beach 25 St (H10) beyond the terminal: **fixed.** Order Beach 36, Beach 25, Far Rockaway-Mott Av at the end (`app-r11-14-beach60-67-h8`). Fold check finds only one reversal on the A now (H04-H06-H07, see suspects).
-1e. Beach 105 (H14) / Rockaway Park (H15) one dot: **fixed.** Four dots Beach 90, 98, 105, Rockaway Park-Beach 116 (`app-r11-14-rockaway-park-h9`).
-1f. 5 Av/59 St (R13) 0.7 km west: **fixed.** On its dot, directly above 5 Av/53 St; name shown at H8 (`app-r11-2-5av-bryant-h8`, `official-r11-s-r13.png`).
-1g. Park Pl (S03) on the Franklin Av oval: **fixed.** S03 at (794, 515), 0.8 points from its dot; Botanic Garden S04 on its dot.
-2. A drawn twice north of Broad Channel: **fixed.** One blue strand over the bay, grey and blue side by side from Broad Channel to Rockaway Park (`app-r11-14-jamaica-bay-h20`).
-3. Queens Blvd bundle ragged; stray stubs at 36 St: **still there, unchanged.** Blue patches over the orange at 67 Av/Forest Hills, the name "Forest Hills 71 Av" printed over the line (`app-r11-10-forest-hills-h10`); a blue spur under the 36 St M·R dot (`app-r11-7-court-sq-h9`, top right). Woodhaven cream gap not re-checked at H9 (bundle looks continuous at H22, `app-r11-10-queens-g15-h22`).
-4. Dots still off their stroke: see check 1 (5 Av, Court St, G08, 51 St, Chambers): **changed** (smaller, 5 left; 51 St and G08 improved).
-5. Brown J·Z lens between Marcy and Myrtle: **fixed.** Brown dips below the orange east of Marcy Av as on the map (`app-r11-12-marcy-h10`).
-6. Names hidden/misplaced: **changed.** See the name sweep below; Newkirk, 5 Av/59 St, Court Sq (at H10), Jay St (at H10), Coney Island and Botanic Garden now show; others still hide.
-7. Red 2 between 149 St symbols, E and J·Z overlapped at Jamaica: **unchanged** (`app-r11-8-149st-h8`, `app-r11-13-jamaica-h16`).
-8. Symbols (Fulton four symbols with bars, Canal zigzag, 149 St-Hostos one pill, Lex/63 bar): **unchanged**, style (`app-r11-1-fulton-h6`, `app-r11-1-canal-h5`).
-9. Corners where the map curves (brown J·Z at Jamaica, narrowing east of Forest Hills): **unchanged**, minor.
-10. Land and water minor (Harlem River cut, Chelsea steps): not re-inspected, nothing new seen at H22 to H24.
-11. Not drawn (dashed lines, SIR, AirTrain): unchanged.
-
-## Numeric check 2: order and spacing
-- Fold-backs (order inverted): **one**, the A at Broad Channel (H04) to Beach 67 St (H06) to Beach 60 St (H07), cos -0.33 (H06 is dropped on the curve, see suspect 7). Round 10 had five.
-- Two stations nearly on top of each other: **none** (only Astor Pl 636 / 8 St-NYU R21 at 0.23 km, which the map has as two adjacent dots).
-- A station beyond its terminal: **none** now.
-- Spacing (app length vs official length differing by over 0.35 km): every hit traces to one of the suspects below or to a wrong label (D08 174-175 St, 111 181 St, D42, 222/415): the symbols themselves are on the right dots for D08, 111, D42/D43.
-
-## NEW systematic check: position against neighbours (suspect table)
-"On now" is where the app draws the symbol (PDF points, mapped back). "Should be" is the official dot read off the map and confirmed on the crop (file in the last column).
-
-| # | id (name, line) | on now | should be (PDF X,Y) | off by | crop |
-|---|---|---|---|---|---|
-| 1 | A65 Ozone Park-Lefferts Blvd (A, terminal) | 111 St's dot (1204, 870) | **(1225.9, 888.7)** | 0.9 km | `s-a65` |
-| 2 | A64 111 St (A) | 104 St's dot (1187, 855) | **(1204.6, 870.6)** | 0.7 km | `s-a65` |
-| 3 | A63 104 St (A) | floating on the line (1167, 839), 0.6 km from Rockaway Blvd | **(1183.5, 852.7)** | 0.6 km | `s-a65`, `s-a63` |
-| 4 | 117 116 St-Columbia (1) | Cathedral Pkwy's dot (140, 1143) | **(136.9, 1166.6)** | 0.75 km | `s-columbia` |
-| 5 | 118 Cathedral Pkwy 110 St (1) | on no dot, at the red 1 bullet (143, 1124) | **(139.9, 1143.4)** | 0.6 km | `s-columbia` |
-| 6 | 724 5 Av (7) | next to 47-50 Sts / Bryant Pk (294, 870) | **(332.9, 856.3)** | 1.3 km west, 0.4 km north | `s-5av`, `s-gc` |
-| 7 | 901 Grand Central shuttle (GS) | on 5 Av's dot (333.5, 858.8) | **(358.5, 858.8)** (the Grand Central circle, with 631 and 723) | 0.8 km | `s-gc` |
-| 8 | H06 Beach 67 St (A) | on the curve (1334, 470), no dot | **(1344.6, 491.4)** | 0.75 km | `s-h06` |
-| 9 | H07 Beach 60 St (A) | Beach 67's dot (1345, 492) | **(1354.5, 507.1)** | 0.6 km | `s-h06` |
-| 10 | 415 149 St-Hostos (4) | pill at the 4/2-5 crossing (368, 1261) | **(365.4, 1277.7)** (upper-left circle) | 0.5 km | `s-149st` |
-| 11 | 222 149 St-Hostos (2·5) | same pill (366-368, 1261-1263) | **(382.3, 1264.0)** (right circle) | 0.5 km | `s-149st` |
-| 12 | N04 New Utrecht Av (N) | beside the orange crossing, east (789, 239) | **(766.7, 240.5)** | 0.7 km | `s-62st` |
-| 13 | 721 Vernon Blvd-Jackson Av (7) | halfway to Hunters Point (509, 853) | **(492.5, 856.1)** | 0.54 km | `s-721` |
-| 14 | 619 3 Av-138 St (6) | on the curve (375, 1214) | **(393.2, 1227.4)** | 0.7 km | `s-138` |
-| 15 | 726 34 St-Hudson Yards (7) | up the curve (143.5, 844.3), the PIN | **(143.4, 828.1)** | 0.5 km | `s-hy` |
-| 16 | 606 Zerega Av (6) | between Zerega and Castle Hill (613, 1446) | **(622.7, 1456.4)** | 0.4 km | `s-zerega` |
-| 17 | D25 7 Av (B·Q) | towards Bergen St (732, 510) | **(742.4, 503.4)** | 0.4 km | `s-bergen-7av` |
-| 18 | 237 Grand Army Plaza (2·3) | (738, 494) | **(745.9, 491.3)** | 0.27 km | `s-bergen-7av` |
-| 19 | D42 W 8 St (F·Q) | (969, 138) | **(965.6, 133.5)** | 0.25 km | `s-coney` |
-| 20 | R28 Court St (R) | off the yellow (578, 545) | **(586.0, 539.0)** | 0.32 km | `s-jay` |
-| 21 | 630 51 St (6) | (355, 891) | **(362.1, 893.8)** | 0.26 km | `s-gc` |
-| 22 | M21 Chambers J·Z / R11 Lex/59 R / A41 Jay St | 0.24 / 0.26 / 0.31 km off | **(372.8, 600.6) / (371.4, 931.7) / (593.7, 533.8)** | | `s-jay`, `s-r13` |
-
-Notes on this table:
-- 1 to 3 are one chain shifted by one dot (each symbol sits on its southwest neighbour's dot; 104 St floats). 4 and 5 are the same on the 1 line; 8 and 9 the same on the Rockaway A; 6 and 7 are a swap of the Grand Central shuttle and 5 Av. All come from `maplabels.json` entries that name the neighbouring dot: A63 (1194, 819) is the A bullet, A64 (1184, 853) is 104 St's dot, 118 (134, 1124) the 1 bullet, 724 (289, 853) Bryant Park's dot, 901 (332.9, 856.3) 5 Av's dot, H06 (1332, 463) open water. Adding them to PINS in `build_map_labels.py` with the "should be" values would fix them.
-- Wrong labels that do not hurt the drawing (symbol is on the right dot, only the X,Y is wrong): D08 (label 315, 1397; dot 377.8, 1406.4), 111 (label 145.7, 1356.4; dot 138.8, 1386.8), D42 and 235/D24 (label 676, 506; the symbol rests on 696.1, 519.9).
-- Where the app is right and the earlier worry was a false alarm: 174-175 Sts (D08), 181 St (111), Astor Pl (636), Coney Island (D43), Jay St, Atlantic cluster.
-
-## Per-area findings (round 11)
-Format: what the official shows / what the app shows.
-
-1. **Lower Manhattan** (`app-r11-1-fulton-h6`, `-canal-h5`): arcs, Broad St, 2·3 and brown all right; Fulton four symbols tied by bars, Canal St zigzag of bars (style). Chambers J·Z 0.21 km off the stroke.
-2. **Midtown** (`app-r11-2-*`): one green strand, one yellow strand; 59 St, Lex/59, 51 St, 5 Av/59 St (R13), 5 Av/53 St correct. **5 Av (7) sits on top of Bryant Pk** (official: 1.4 km east, between Bryant Pk and Grand Central; suspect 6); **shuttle Grand Central drawn on 5 Av's spot** (suspect 7). 14 St 1·2·3 fixed. Hudson Yards 7 ends in the curve 0.5 km short of the dot (name hidden at H10, overlap).
-3. **Downtown Brooklyn and 4 Av** (`app-r11-3-brooklyn-h24`, `app-r11-6-62st-h9`): bundle, loops and Park Slope right; 7 Av and Grand Army Plaza 0.3 to 0.4 km short; Court St off the yellow; Atlantic cluster resting 0.2 km from the official circle.
-5. **Crown Heights and the 2·5 Flatbush branch**: all right now (`app-r11-5-flatbush-h10`).
-6. **Bay Ridge / 4th Av D**: right; **New Utrecht Av (N04)** 0.7 km east of its dot, drawn beside the orange instead of west of it (`app-r11-6-62st-h9`).
-7. **Queens Plaza and Court Sq** (`app-r11-7-court-sq-h9`): right in shape. Vernon Blvd 0.54 km east of its dot. Blue stub under 36 St M·R still there; names of Court Sq hidden at H6 (dot).
-8. **Bronx hub** (`app-r11-8-149st-h8`, `-bronx-h24`): 4·5 trunk, 6 curve, red 2, D/B arcs all right; 149 St-Hostos one pill where the map has two circles and a bar (suspects 10, 11); 3 Av-138 St on the curve, 0.7 km from its dot (14); Zerega 0.4 km short (16).
-9. **Upper West Side and Harlem** (`app-r11-9-columbia-h8`): Columbia/Cathedral shifted (4, 5); 116 St-Columbia name hidden at H10 (dot). 168 St, Inwood and A/C/B/D arcs right.
-10. **Queens Blvd** (`app-r11-10-*`): jagged blue patches and "Forest Hills 71 Av" label on the line (still); otherwise smooth four stripes; G08 symbol 0.26 km from the E stroke.
-11. **Coney Island**: right, one terminal; W 8 St 0.25 km up the line.
-12. **Williamsburg / Broadway Junction** (`app-r11-12-marcy-h10`): brown lens back, L/G pair right. Broadway Junction name hidden at H10 (dot).
-13. **Jamaica** (`app-r11-13-jamaica-h16`): F orange, E blue, J·Z brown right; the E and J·Z ends overlap on the last 0.4 km; brown bend a corner (minor).
-14. **Rockaways** (`app-r11-14-*`): bay strand single; Far Rockaway end fixed; Beach 105/116 fixed. **A Lefferts end shifted** (suspects 1 to 3) and **Beach 67/60 shifted** (8, 9, a fold-back at H06 on the curve).
-15. **Astoria**, 16. **Pelham Bay / Dyre**: right (seen at H24, `app-r11-8-bronx-h24`, `-3-brooklyn-h24`).
-
-Land and water: no combs, folds or lines in water; Jamaica Bay, Rockaway peninsula, Hudson, East River, Harlem River edges as before (minor: the Harlem River slanted cut and Chelsea stair-steps from round 10 were not seen again at H22 to H24).
-
-## Names (sweep at H6 and H10, 886 samples)
-Not shown even when the camera is centred on the station (reason `dot` = would sit on another symbol, `overlap` = on another name, `edge` = off the screen edge):
-- H6: Jay St-MetroTech R29 (dot), Court Sq 719 (dot), President St 241 (dot), Sterling St 242 (overlap), 6 Av L02 (overlap), New Utrecht Av N04 (overlap), Canal St R23 (edge).
-- H10: Atlantic Av-Barclays R31 (dot), Broadway Junction L22 (dot), Queensboro Plaza R09 (dot), 116 St-Columbia 117 (dot), Sutter Av-Rutland Rd 251 (dot), W 8 St D42, 34 St-Hudson Yards 726, Bowery M19, Chambers St J·Z M21, Sterling St 242, Wall St 230, Winthrop St 243, 6 Av L02, Clinton-Washington G35, Cortelyou Rd D30, Fulton St G36, Wilson Av L20 (all overlap).
-- Better than round 10: 5 Av/59 St, Newkirk Av, Beverly Rd, Jay St and Court Sq at H10, Botanic Garden, Coney Island at H10, Far Rockaway-Mott Av, Kings Hwy, Myrtle-Wyckoff.
-- Other name issues seen on screen: "Forest Hills 71 Av" over the line; "Ozone Park-Lefferts Blvd" label stands beside a dot that is 111 St's (suspect 1); "Beach 67 St" label sits beside the curve, not a dot.
-
-## Ranked list of ALL remaining differences (most misleading first)
-1. **Stations drawn on the neighbour's dot or on no dot (one-dot shifts and swaps)**:
-   a. **A Lefferts end: A65, A64, A63** each one dot short, 104 St floating (suspects 1 to 3). Terminal 0.9 km short.
-   b. **1 train: 117 116 St-Columbia on Cathedral's dot, 118 Cathedral Pkwy on no dot** (4, 5). The 1 appears to have an extra long gap after 125 St.
-   c. **7/shuttle: 724 5 Av on Bryant Pk, 901 Grand Central shuttle on 5 Av's spot** (6, 7).
-   d. **Rockaway A: H06 Beach 67 St off the dot (on the curve), H07 Beach 60 St on Beach 67's dot** (8, 9; the Beach 60 dot is empty).
-   e. **149 St-Hostos 415 and 222** both on the crossing, between the two official circles (10, 11).
-   f. **N04 New Utrecht Av on the wrong side of the D crossing**, 0.7 km (12).
-2. **Stations 0.4 to 0.75 km along their line from the dot**: 721 Vernon Blvd (7), 619 3 Av-138 St (6), 726 Hudson Yards (7), 606 Zerega Av (6), D25 7 Av (B·Q).
-3. **Queens Blvd bundle ragged**: blue patches at 67 Av to Forest Hills; label on the line; blue stub at 36 St M·R (G20).
-4. **Stations 0.25 to 0.35 km off**: 237 Grand Army Plaza, D42 W 8 St, R28 Court St (also 0.27 km off the stroke), 630 51 St (0.24 off the stroke), R11 Lex/59, A41 Jay St, M21 Chambers J·Z (0.21 off the stroke), G08 Forest Hills E (0.26 off the stroke).
-5. **Names hidden at close zoom** (lists above), plus "Forest Hills 71 Av" on the line, "Ozone Park" and "Beach 67 St" labels beside the wrong spot.
-6. **Red 2 hardly visible between the two 149 St symbols; E and J·Z overlapped at Jamaica Center.**
-7. **Symbols (style)**: Fulton four symbols with long bars, Canal zigzag, 149 St-Hostos one pill (map: two circles and a bar), Lex/63 bar.
-8. **Corners where the map curves**: brown J·Z at Jamaica, the narrowing east of Forest Hills.
-9. **Not drawn (known)**: dashed rush-hour lines, Staten Island Railway, AirTrain; names horizontal; merged ovals instead of rings.
-10. **Data note (not visible in the app)**: `maplabels.json` has wrong X,Y for D08, 111, D42, D24/235, D25, 237, A63, A64, 118, 724, 901, 415, 222, H06 (see the notes under the suspect table); fix with PINS.
-
-No line is missing, none is drawn twice, no area is empty, no stub/loop remains except the 36 St blue spur; no fold-back remains except the Beach 67 St one.
+## Per-area notes
+- **Lower Manhattan** (`-fulton-h6`, `-1-lowermanh-h14`, `-21-delancey-h8`): arcs, rings round Fulton and Canal, FiDi, City Hall Park, East River Park all right. Round Fulton/Wall St dots at H6. Missing names (item 4), SoHo/Little Italy (item 5).
+- **Midtown** (`-2-midtown-h10`): lines right, 5 Av/59 St and 51 St right; 5 Av/53 St and Grand Central and Times Sq symbol kinds wrong (item 2); Bryant Pk connectors (item 9).
+- **Harlem and Inwood** (`-3`, `-4`): one B·D strand short; 125 St oval vs dot; Marble Hill name; Harlem River matches.
+- **Bronx** (`-5`, `-6`): B·D, 5 and 6 strands (item 1); capsules (item 3); names (item 4); 149 St-Hostos ring and two symbols right in place (round dots in the official, a vertical oval for 222 in the app).
+- **Long Island City / Queens Blvd / 7** (`-7`, `-8`, `-22`): shape right; Court Sq black bar; four-stripe bundle three stripes; 7 express strand.
+- **Downtown Brooklyn and Flatbush** (`-9`, `-10`): bundle right, Atlantic complex right in place and angle; DeKalb, Nevins, Hoyt-Sch., Church Av ovals (item 2); names (item 4).
+- **Coney Island and Bay Ridge** (`-11`, `-12`, `-13`, `-14`): Bay Ridge, Brighton coast and Coney coast match; terminal circle and label (items 2, 10).
+- **East Brooklyn J/Z/L** (`-15`): Broadway Junction oval right (38 degrees); names missing (item 4).
+- **Jamaica Bay and Rockaways** (`-16`, `-17`): bay, wildlife refuge, Rockaway peninsula, both branches right; Far Rockaway stations on their dots; Rockaway Park name missing; gray S and blue A strands solid where the official has dashed blue.
+- **Whole city** (`-0-whole-city-h114`): all four boroughs present, trains on lines, dots 0.55 of the line, borough names over lines.

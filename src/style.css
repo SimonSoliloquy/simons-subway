@@ -157,7 +157,9 @@ h3 { margin: 0; font-size: 16px; }
    water in blue serif italic */
 .label.place { text-align: center; line-height: 1.05; text-shadow: none; pointer-events: none; transform-origin: 50% 50%; }
 .label.place.hood { font-size: 10px; font-weight: 700; color: #3d86c6; font-stretch: condensed; letter-spacing: .02em; }
-.label.place.park { font-size: 10px; font-family: "Times New Roman", Times, serif; color: #58784a; }
+.label.place.park { font-size: 10px; font-family: "Times New Roman", Times, serif; color: #4a7fbd; }
+.label.small .nm { font-size: 10px; line-height: 11px; }
+.label.small .rt { font-size: 8px; line-height: 10px; }
 .label.place.water { font-size: 14px; font-family: "Times New Roman", Times, serif; font-style: italic; color: #4a7fbd; }
 .label.borough {
   font-size: 26px; font-weight: 700; color: #939597; text-shadow: none; letter-spacing: -0.01em;

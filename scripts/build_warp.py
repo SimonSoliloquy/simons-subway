@@ -334,7 +334,7 @@ def kind_of(r):
     f, s = r['f'], r['s']
     if f.endswith('HelveticaLTPro-Bold') and abs(s - 24) < 0.5: return 'borough'
     if 'TimesNewRomanPS-ItalicMT' in f and s > 9: return 'water'
-    if f.endswith('HelveticaLTPro-BoldCond') and abs(s - 5.93) < 0.2: return 'hood'
+    if f.endswith('HelveticaLTPro-BoldCond') and 4.9 < s < 10.5: return 'hood'  # (CENTRAL PARK is set larger, LITTLE ITALY smaller)
     # (the blue italic names in HelveticaLTPro-CondensedObl are LIRR, Metro-North and PATH stations)
     if f.endswith('TimesNewRomanPSMT') and abs(s - 6.18) < 0.2: return 'park'
     return None
@@ -364,6 +364,7 @@ def tidy(line):
         elif tok: out_.append(tok)
     line = ' '.join(out_)
     h = len(line) // 2
+    line = line.replace('ITALYSOHO', 'ITALY')  # two names the PDF runs together
     return line[:h] if len(line) % 2 == 0 and line[:h] == line[h:] else line
 for b in blocks:
     b['lines'] = [tidy(l) for l in b['lines']]
