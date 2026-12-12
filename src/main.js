@@ -625,7 +625,13 @@ function buildMapStrands() {
     if (!k || !sc) continue;
     for (const { flat } of parts) {
       const pts = []; for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
-      for (const run of runs(pts, ([x, z]) => !near(sc, x, z, 3))) add(route, tube(run, route, 1, 0.5)); // (short leftovers are specks at crossings)
+      // (short leftovers between printed strokes are specks at crossings; one that reaches the end of
+      // its line is the line's last stretch to its terminal, kept)
+      const first = pts[0], last = pts[pts.length - 1];
+      for (const run of runs(pts, ([x, z]) => !near(sc, x, z, 3))) {
+        const atEnd = run[0] === first || run[run.length - 1] === last;
+        add(route, tube(run, route, 1, atEnd ? 0.05 : 0.5));
+      }
     }
   }
   // the day groups now hold these instead of the routes' own track
@@ -827,6 +833,15 @@ function officialDot(st) {
   const rec = net.mapLabels?.get(st.id);
   return rec && rec.X !== undefined ? pdfWorld(rec.X, rec.Y) : null;
 }
+function strokeDist(strokes, tx, tz) {
+  let bd = Infinity;
+  for (const pl of strokes) for (let i = 0; i + 3 < pl.length; i += 2) {
+    const ax = pl[i], az = pl[i + 1], dx = pl[i + 2] - ax, dz = pl[i + 3] - az, L = dx * dx + dz * dz || 1;
+    const u = Math.max(0, Math.min(1, ((tx - ax) * dx + (tz - az) * dz) / L));
+    bd = Math.min(bd, Math.hypot(ax + dx * u - tx, az + dz * u - tz));
+  }
+  return bd;
+}
 function onStroke(n) {
   if (n.onStroke !== undefined) return n.onStroke;
   n.onStroke = null;
@@ -836,8 +851,13 @@ function onStroke(n) {
   // the map's own dot, where it prints one near (a local stop on the edge of its trunk: 50 St on
   // the 1, 49 St on the N·R·W); onto the stroke only without one
   // (a station on one trunk only: one on several has a symbol per trunk, each on its own stroke)
+  // (and not in a complex: a complex's members can share one printed point, which would fold its
+  // oval to a circle; and only where that dot is on or beside its own colour's stroke, not another
+  // line's: 8 St-NYU's record points at the 6)
   if (dot && net.mapLabels?.get(n.st.id)?.anchor && Math.hypot(dot[0] - n.bx, dot[1] - n.bz) < 0.5
-    && nodeList.filter((m) => m.st.id === n.st.id).length === 1) return (n.onStroke = dot);
+    && nodeList.filter((m) => m.st.id === n.st.id).length === 1
+    && !nodeList.some((m) => m.st.id !== n.st.id && m.st.complex === n.st.complex)
+    && k && strokeDist(net.mapStrokes[k], dot[0], dot[1]) < 0.09) return (n.onStroke = dot);
   let best = null, bd = Infinity;
   for (const pl of net.mapStrokes[k]) for (let i = 0; i + 3 < pl.length; i += 2) {
     const ax = pl[i], az = pl[i + 1], dx = pl[i + 2] - ax, dz = pl[i + 3] - az, L = dx * dx + dz * dz || 1;
