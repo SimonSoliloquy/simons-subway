@@ -98,11 +98,17 @@ function signTexture(label, color, text, express) {
   });
 }
 
-// Direction arrow on the roof of the lead cars: a chevron pointing the way the train is going.
-function chevronGeometry() {
-  const sh = new THREE.Shape();
-  sh.moveTo(0.5, 0); sh.lineTo(-0.5, 0.5); sh.lineTo(-0.18, 0); sh.lineTo(-0.5, -0.5); sh.closePath();
-  return new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2);
+// Soft glow under the selected train: a halo in the route's colour, strongest at the train and
+// fading out (the map is light, so it is painted on rather than added as light).
+function glowTexture() {
+  return canvasTex(128, 128, (g, w, h) => {
+    const r = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    r.addColorStop(0, 'rgba(255,255,255,1)');
+    r.addColorStop(0.25, 'rgba(255,255,255,0.9)');
+    r.addColorStop(0.6, 'rgba(255,255,255,0.35)');
+    r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r; g.fillRect(0, 0, w, h);
+  });
 }
 
 const WHITE = new THREE.Color(1, 1, 1);
@@ -134,18 +140,20 @@ export class TrainRenderer {
       new THREE.BoxGeometry(0.9, 0.006, W * 0.34).translate(0, H + 0.015, 0),
     ]);
     this.stripe = new THREE.InstancedMesh(stripeGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_CARS);
-    const chev = chevronGeometry();
-    this.arrowEdge = new THREE.InstancedMesh(chev, new THREE.MeshBasicMaterial({ color: 0xffffff }), 3000);
-    this.arrow = new THREE.InstancedMesh(chev, new THREE.MeshBasicMaterial({ color: 0xffffff }), 3000); // coloured per train
+    // one glow per car of the selected train(s), lying flat just under the cars
+    this.glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
+      map: glowTexture(), color: 0xffffff, transparent: true, depthWrite: false, opacity: 0.9,
+    }), 400);
+    this.glow.renderOrder = -1;
     const side = new THREE.MeshStandardMaterial({ map: sideTexture(), metalness: 0.55, roughness: 0.38 });
     const end = new THREE.MeshStandardMaterial({ map: endTexture(), metalness: 0.3, roughness: 0.5 });
     const roof = new THREE.MeshStandardMaterial({ color: 0x8f969d, metalness: 0.4, roughness: 0.6 });
     const under = new THREE.MeshBasicMaterial({ color: 0x1b1e21 });
     const bodyGeo = new THREE.BoxGeometry(0.985, H, W).translate(0, H / 2, 0);
     this.body = new THREE.InstancedMesh(bodyGeo, [end, end, roof, under, side, side], MAX_CARS);
-    // roof panel (grey; red when delayed, black when selected) + lit route sign on the leading end
+    // roof panel (grey; gold for my train) + lit route sign on the leading end
     this.roof = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 0.012, W * 0.7).translate(0, H + 0.006, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), MAX_CARS);
-    for (const m of [this.body, this.roof, this.stripe, this.arrow, this.arrowEdge]) {
+    for (const m of [this.body, this.roof, this.stripe, this.glow]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
       m.count = 0;
@@ -153,8 +161,9 @@ export class TrainRenderer {
     }
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3();
     this._up = new THREE.Vector3(0, 1, 0);
+    this._glowC = new THREE.Color();
   }
-  begin() { this.nc = 0; this.na = 0; for (const set of this.signs.values()) for (const m of Object.values(set)) m.count = 0; }
+  begin() { this.nc = 0; this.ng = 0; for (const set of this.signs.values()) for (const m of Object.values(set)) m.count = 0; }
   signMesh(route) {
     let set = this.signs.get(route);
     if (!set) {
@@ -180,9 +189,9 @@ export class TrainRenderer {
   /** cars: [{x,y,z,h}] lead car first; len: real car length (km); girth: cross-section multiplier;
    *  tall: extra height on top of girth, so trains stand up from the line in a tilted view;
    *  route: for the front sign; tint: sign tint (white, or red when delayed);
-   *  arrow: {len, width, color} of the direction chevron on the lead cars' roof (km);
+   *  glow: {color, size, strength} for a selected train: a soft light under every car (size in km);
    *  stripe: route colour for the side and roof stripe. */
-  add(cars, len, lenK, girth, color, route, tint, tall = 1, arrow = null, stripe = null, body = null) {
+  add(cars, len, lenK, girth, color, route, tint, tall = 1, glow = null, stripe = null, body = null) {
     for (let i = 0; i < cars.length && this.nc < MAX_CARS; i++) {
       const c = cars[i];
       this._q.setFromAxisAngle(this._up, -c.h);
@@ -199,28 +208,22 @@ export class TrainRenderer {
       if (i === 0) this.putSign(set.front, 'front', tint);
       if (i === cars.length - 1) this.putSign(set.rear, 'rear', tint);
     }
-    const c = cars[0];
-    if (arrow && c && this.na < 3000) {
-      // tip at the front of the train, lying on the roof of the lead car(s)
-      const L = len * lenK, fx = Math.cos(c.h), fz = Math.sin(c.h);
-      const back = L / 2 - arrow.len * 0.6; // just behind the cab end
-      const top = c.y + len * girth * tall * (H + 0.02); // above the roof strip
-      const e = arrow.width * 0.02;
-      this._q.setFromAxisAngle(this._up, -c.h);
-      this._p.set(c.x + fx * back, top + e, c.z + fz * back);
-      this._m.compose(this._p, this._q, this._s.set(arrow.len * 1.18, 1, arrow.width * 1.2));
-      this.arrowEdge.setMatrixAt(this.na, this._m);
-      this._p.y = top + 2 * e;
-      this._m.compose(this._p, this._q, this._s.set(arrow.len, 1, arrow.width));
-      this.arrow.setMatrixAt(this.na, this._m);
-      this.arrow.setColorAt(this.na, arrow.color);
-      this.na++;
+    if (glow) {
+      const L = len * lenK;
+      for (const c of cars) {
+        if (this.ng >= 400) break;
+        this._q.setFromAxisAngle(this._up, -c.h);
+        this._m.compose(this._p.set(c.x, c.y + 0.0005, c.z), this._q, this._s.set(L + glow.size, 1, glow.size));
+        this.glow.setMatrixAt(this.ng, this._m);
+        this.glow.setColorAt(this.ng, this._glowC.copy(glow.color).lerp(WHITE, 1 - glow.strength));
+        this.ng++;
+      }
     }
   }
   end() {
     this.body.count = this.roof.count = this.stripe.count = this.nc;
-    this.arrow.count = this.arrowEdge.count = this.na;
-    for (const m of [this.body, this.roof, this.stripe, this.arrow, this.arrowEdge, ...[...this.signs.values()].flatMap(Object.values)]) {
+    this.glow.count = this.ng;
+    for (const m of [this.body, this.roof, this.stripe, this.glow, ...[...this.signs.values()].flatMap(Object.values)]) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }

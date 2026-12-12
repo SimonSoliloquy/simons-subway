@@ -1266,9 +1266,9 @@ function updateTrains(dt) {
   const far = Math.min(1, Math.max(0, (state.wpp - 0.01) / 0.04)); // 1 when the whole city is on screen
   // Cars keep their real R62 proportions, scaled up evenly so a car is a little wider than half
   // the line (one half per direction) and at least a few pixels wide. Zoomed out, a full consist would be kilometres long, so only
-  // the front cars are drawn: as many as fit in ~30 px, or the whole train up close.
+  // the front cars are drawn: as many as fit in ~40 px, or the whole train up close.
   const r = tubeRadius.value;
-  const maxLen = Math.max(state.wpp * 30, 0.35);
+  const maxLen = Math.max(state.wpp * 40, 0.35);
   drawnTrains = [];
   trainRenderer.begin();
   for (const trip of state.trips.values()) {
@@ -1327,22 +1327,21 @@ function updateTrains(dt) {
     v.pos = pos;
     if (!visible) continue;
     const { len, cars: nCars } = consistOf(trip.route);
-    const S = Math.max(1.5, Math.max(r * 1.4 * (1 - 0.4 * far), state.wpp * (4.5 - 2 * far)) / (0.169 * len)) * (sel ? 1.25 : 1);
+    // never thinner than ~7 px on screen up close (~5 px with the whole city in view), so trains stand out
+    const S = Math.max(1.5, Math.max(r * 1.8 * (1 - 0.4 * far), state.wpp * (7 - 2 * far)) / (0.169 * len)) * (sel ? 1.2 : 1);
     const lenK = S, girth = S;
     const shown = Math.max(1, Math.min(nCars, Math.floor(maxLen / (len * S))));
     _c.set(waiting ? 0xeef0f2 : 0xb4bac0);
-    if (sel) _c.set(C.ink);
     const mine = state.ride?.trip === trip.id && !state.ride.ended; // my train is gold
     if (mine) _c.copy(GOLD);
     _sc.copy(_w);
     if (trip.delayed) _sc.set(0xff8a80); // the sign glows red on a delayed train
     const cars = consistCars(v, trip, len, lenK, shown);
     const g = girth;
-    // direction arrow: on the lead car's roof, never smaller than ~7 px on screen
-    const carW = len * g * 0.169;
-    const arrow = { len: Math.max(len * lenK * 0.6, state.wpp * 5), width: Math.max(carW * 0.85, state.wpp * 4), color: trip.delayed ? _red : _ink };
-    // with the whole city on screen the arrows would only clutter the map
-    trainRenderer.add(cars, len, lenK, g, _c, trip.route, _sc, 1, far < 0.6 || sel ? arrow : null, routeColor.get(trip.route) || _grey, mine ? GOLD_BODY : null);
+    // a selected train glows in its route's colour (gold for my train), pulsing gently
+    const glow = sel ? { color: mine ? GOLD : routeColor.get(trip.route) || _grey, size: Math.max(len * g * 0.169 * 7, state.wpp * 70),
+      strength: 0.85 + 0.15 * Math.sin(performance.now() / 380) } : null;
+    trainRenderer.add(cars, len, lenK, g, _c, trip.route, _sc, 1, glow, routeColor.get(trip.route) || _grey, mine ? GOLD_BODY : null);
     const last = cars[cars.length - 1] || v, first = cars[0] || v;
     drawnTrains.push({ id: trip.id, head: [v.x, first.y, v.z], tail: [last.x, last.y, last.z] });
   }
