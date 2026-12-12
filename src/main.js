@@ -38,18 +38,19 @@ const PALETTE = {
   day: { water: 0xc4d7ef, land: 0xfbefe1, park: 0xe8f1cb, airport: 0xe7dabf }, // the official map's fills
   night: { water: 0x8196ad, land: 0xdce3e7, park: 0xc7d6cc, airport: 0xc7b291 },
 };
-// Flat route colours as rendered from the MTA geographic map PDFs (April 2026, standard and late night).
+// Flat route colours exactly as printed on the official map (December 2026 PDF stroke colours,
+// scripts/build_warp.py COLOURS; the 8 Av blue is its PANTONE 286 as rendered).
 const MAP_COLORS = {
-  '#2d69b1': ['A', 'C', 'E'],
-  '#e6883c': ['B', 'D', 'F', 'FX', 'M'],
-  '#8cc056': ['G'],
-  '#a67639': ['J', 'Z'],
-  '#939597': ['L'],
-  '#6d6e71': ['GS', 'FS', 'H'],
-  '#f8d64f': ['N', 'Q', 'R', 'W'],
-  '#dc4d4a': ['1', '2', '3'],
-  '#459b5e': ['4', '5', '6', '6X'],
-  '#914392': ['7', '7X'],
+  '#006aba': ['A', 'C', 'E'],
+  '#f58220': ['B', 'D', 'F', 'FX', 'M'],
+  '#7dc242': ['G'],
+  '#b0720d': ['J', 'Z'],
+  '#939598': ['L'],
+  '#6d6f71': ['GS', 'FS', 'H'],
+  '#ffd420': ['N', 'Q', 'R', 'W'],
+  '#ef3e42': ['1', '2', '3'],
+  '#009d57': ['4', '5', '6', '6X'],
+  '#9d3d96': ['7', '7X'],
 };
 // service status box rows, one per trunk line (MTA service status box guidance)
 const TRUNKS = [['1', '2', '3'], ['4', '5', '6'], ['7'], ['A', 'C', 'E'], ['B', 'D', 'F', 'M'], ['G'], ['J', 'Z'], ['L'], ['N', 'Q', 'R', 'W'], ['GS', 'FS', 'H']];
@@ -595,10 +596,11 @@ function buildMapStrands() {
     for (const { flat } of parts) fill(routeCov.get(k), flat);
   }
   for (const [k, strokes] of Object.entries(net.mapStrokes)) { strokeCov.set(k, new Set()); for (const pl of strokes) fill(strokeCov.get(k), pl); }
-  const tube = (run, route) => {
+  const tube = (run, route, sign = 0) => {
     const flat = new Float32Array(run.flat()), cum = new Float32Array(run.length);
     for (let i = 1; i < run.length; i++) cum[i] = cum[i - 1] + Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]);
-    return cum[cum.length - 1] > 0.15 ? trunkTube({ pts: flat, cum }, 0, run.length - 1, 1, route) : null;
+    // (a printed stroke is already where it is drawn: no sideways slot)
+    return cum[cum.length - 1] > 0.15 ? trunkTube({ pts: flat, cum }, 0, run.length - 1, sign, route) : null;
   };
   const dense = (pl) => {
     const pts = [];
@@ -623,7 +625,7 @@ function buildMapStrands() {
     if (!k || !sc) continue;
     for (const { flat } of parts) {
       const pts = []; for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
-      for (const run of runs(pts, ([x, z]) => !near(sc, x, z, 3))) add(route, tube(run, route));
+      for (const run of runs(pts, ([x, z]) => !near(sc, x, z, 3))) add(route, tube(run, route, 1));
     }
   }
   // the day groups now hold these instead of the routes' own track
@@ -730,6 +732,12 @@ function buildNodes(mode) {
       if (Math.hypot(a.bx - b.bx, a.bz - b.bz) < 0.35) links.push([ids[i], ids[i + 1], 'pill']);
     }
   }
+  // transfers the map prints between stations that are separate complexes in the data: the
+  // Times Sq - 42 St-Bryant Pk passage (with 5 Av on the 7)
+  for (const [x, y] of EXTRA_LINKS) {
+    const ia = list.findIndex((n) => n.st.id === x), ib = list.findIndex((n) => n.st.id === y);
+    if (ia >= 0 && ib >= 0 && !links.some(([p, q]) => (p === ia && q === ib) || (p === ib && q === ia))) links.push([ia, ib]);
+  }
   linkLists[mode] = links;
   return list;
 }
@@ -791,11 +799,12 @@ function stationTop(st) {
 }
 const _ink = new THREE.Color(C.ink), _grey = new THREE.Color(C.grey);
 // stations the official map draws on the crossing of their line with another (station id -> a route of the other line)
+const EXTRA_LINKS = [['725', 'D16'], ['D16', '724']];
 const AT_CROSSING = { D21: 'R' };
 // the official map's transfer ovals (centre x, z, angle, length; scripts/build_warp.py): the one within
 // 0.6 km of a group of symbols, if any
 function officialPill(x, z) {
-  let best = null, bd = 0.6;
+  let best = null, bd = 0.3; // (symbols now sit at the map's places: its oval is within a few points)
   for (const pl of net.mapGround?.pills || []) {
     const d = Math.hypot(pl[0] - x, pl[1] - z);
     if (d < bd) { bd = d; best = pl; }
@@ -983,7 +992,7 @@ function layoutStations() {
     if (len < 1e-6) return;
     q.setFromAxisAngle(up, -Math.atan2(dz, dx));
     // a hairline, as printed
-    m.compose(p.set((A.x + B.x) / 2, Math.max(A.y, B.y) - t * 0.4, (A.z + B.z) / 2), q, s.set(len, t, Math.max(r * 0.22, (state.wpp || 0) * 1.4)));
+    m.compose(p.set((A.x + B.x) / 2, Math.max(A.y, B.y) - t * 0.4, (A.z + B.z) / 2), q, s.set(len, t, Math.max(r * 0.45, (state.wpp || 0) * 2)));
     linkOuter.setMatrixAt(nl, m);
     linkOuter.setColorAt(nl, state.ada ? _grey : _ink);
     nl++;
@@ -1058,6 +1067,10 @@ function buildLabels() {
     labelEls.push({ el, shown: false, ...item });
   };
 
+  // the borough names first, as on the map at any size (station names keep clear of them)
+  if (net.mapGround) {
+    for (const p of net.mapGround.places) if (p.kind === 'borough') add({ borough: { name: p.lines.join(' '), pos: p.pos } });
+  } else for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
   // One label per station complex (Union Sq's three platforms would otherwise be labelled three
   // times), for every station. Major stations show from further out; the rest appear as you
   // zoom in. Busier stations are placed first and a label that would overlap one already
@@ -1105,11 +1118,6 @@ function buildLabels() {
     ctx.font = `700 10px ${FONT}`;
     add({ ...item, w: Math.max(nw, ctx.measureText(labelRoutes(item.st)).width + 14) + 4, h: item.lines.length * 13 + 12 });
   }
-  // borough names next, then the official map's neighbourhood, water and park names, after the
-  // station names so a station's name always wins the space
-  if (net.mapGround) {
-    for (const p of net.mapGround.places) if (p.kind === 'borough') add({ borough: { name: p.lines.join(' '), pos: p.pos } });
-  } else for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
   // (the official map's neighbourhood, water and park names, after the station names so a station's
   // name always wins the space (the map's type sizes: 12 px for its 6.9 pt station names)
   for (const p of net.mapGround?.places || []) {
@@ -1207,7 +1215,7 @@ function updateLabels() {
       const x0 = sx - bw / 2, y0 = sy - bh / 2, x1 = x0 + bw, y1 = y0 + bh;
       let dots = 0;
       for (const [dx, dy] of dotScreen) if (dx > x0 && dx < x1 && dy > y0 && dy < y1) dots++;
-      if (dots > 1 || placedLabels.some((q) => x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1])) { showLabel(l, false); continue; }
+      if (dots > 3 || placedLabels.some((q) => x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1])) { showLabel(l, false); continue; }
       placedLabels.push([x0, y0, x1, y1]);
       showLabel(l, true);
       el.style.opacity = alpha;
@@ -1231,7 +1239,9 @@ function updateLabels() {
     const dotPx = gap - 4;
     let x0, y0, x1, y1, nx, ny, ok = false;
     // the name at its size, or a size smaller when that does not fit (more names, as on the map)
-    for (const k of [1, 0.8]) {
+    // (zoomed far out the map's names are small: the whole city on a phone takes the smaller sizes)
+    const far = (state.wpp || 0) > 0.045;
+    for (const k of far ? [0.8, 0.68] : [1, 0.8]) {
     const w = l.w * k, h = l.h * k;
     // never closer than just clear of the symbol
     // (the map's distance in its own points: as drawn at this zoom, now that the layout is the map's,
@@ -1265,7 +1275,11 @@ function updateLabels() {
       if (placedLabels.some((r) => x0 < r[2] && x1 > r[0] && y0 < r[3] && y1 > r[1])) continue;
       l.why = ''; ux = vx; uy = vy; ok = true; break;
     }
-    if (ok) { if (l.small !== (k < 1)) { l.small = k < 1; el.classList.toggle('small', l.small); } break; }
+    if (ok) {
+      const size = k < 0.75 ? 'tiny' : k < 1 ? 'small' : '';
+      if (l.size !== size) { l.size = size; el.classList.toggle('small', size === 'small'); el.classList.toggle('tiny', size === 'tiny'); }
+      break;
+    }
     }
     if (!ok) { showLabel(l, false); continue; }
     placedLabels.push([x0, y0, x1, y1]);

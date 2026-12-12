@@ -1,65 +1,59 @@
-# Map check, round 14: Simon's Subway against the MTA map
+# Map check, round 15: Simon's Subway against the MTA map
 
-Date: 2026-12-12. Nothing in the code or data was changed. This replaces the round-13 report. Round 14 checks the build where the day map's coloured lines are drawn from the official map's own strokes (`public/data/maplines.json`) instead of the route tracks.
+Date: 2026-12-12. Nothing in the code or data was changed. This replaces the round-14 report. Round 15 checks the build with symbols on the printed strokes at the official dots, merged black stops, and trains as MTA route bullets.
 
-Verdict: **NOT CLEAN, but close.** Every line-shape defect of round 13 is fixed: the 7 express lens, the Queens Blvd four stripes, Grand St/Chinatown, Canal St, the Delancey F branch, the Fulton/Lafayette crossing, the Bronx 2/5, 4 and B·D strands, Jamaica, Rockaways and Coney all match the printed map. No PATH, AirTrain, LIRR, Staten Island Railway or legend sample is drawn. What is left that is visible: (a) a few station dots sit 10 to 30 PDF points from the printed dot (B'way-Lafayette, Astor Pl, Lorimer, Court Sq, Jay St, Atlantic Av, Forest Hills-71 Av, Coney terminal); (b) two black dots side by side where the official has one; (c) the Times Sq to Bryant Pk to 5 Av black transfer link and the "Transfer 6:00am-11:59pm only" box are still missing; (d) borough names and neighbourhood names (LITTLE ITALY, NOHO, EAST VILLAGE, LOWER EAST SIDE, SOHO, HARLEM) are missing or hidden at most zooms, and station names are far too large at overview zoom; (e) live-status glow rings; (f) the known low-priority list.
+Verdict: **NOT CLEAN, but close.** Symbol placement, merged black dots and bullets are mostly right. What is left that is visible: (a) line colours are washed out against the official's; (b) a few station dots still 7 to 10 PDF points off (Astor Pl, Bleecker St, 96 St Q, 103 St 6) and the Coney terminal is still a small tilted oval; (c) bullets cover station dots (B'way-Lafayette, Prince St, Greenpoint Av) and are 2x to 4x the line width at overview zoom; (d) the Times Sq to Bryant Pk black link and the "Transfer 6:00am-11:59pm only" box are still missing; (e) no borough names at overview, station names far too large there; (f) live-status glows; (g) the known low-priority list.
 
 ## Method
-- Official: `inspiration/mta-subway-map-2026-12.png`; px = x*4135/1440.77, py = (1741.93-y)*4135/1440.77 for PDF points. Crop width = 12.9 x camera height in PDF points, height by the 750x1624 aspect, resized to 750x1624 (`inspiration/mapcheck/official-r14-<name>-hNN.png`).
-- App: dev build `localhost:5191`, tab "seed", viewport 375x812 (reset to desktop at the end), camera aimed with `controls.target = (x, 0, z)`, `camera.position = (x, H, z + 0.4 H)`, `step()` x5, wait, `step()` x3. World coords from PDF points: `x = 0.032029*X - 10.574`, `z = -0.032029*Y + 23.913`. The WebGL canvas was saved with `toDataURL` (`inspiration/mapcheck/app-r14-<name>-hNN.jpg`); station and place names are page text and are NOT in these images, so name checks were done by reading the visible label text on the page and by live screenshots. Every view was compared side by side (app left, official right).
-- Same 32 views as round 13 (`0-whole-city` H114, `1-manhattan` H48, `2-fulton` H6, `3-lowermanh` H14, `4-delancey` H8, `5-midtown` H10, `6-harlem` H12, `7-inwood` H12, `8-bronx-hub` H14, `9-bronx-north` H18, `10-court-sq` H10, `11-queens-blvd` H20, `12-jackson-hts` H9, `13-jamaica` H14, `14-downtown-bk` H10, `15-prospect-flatbush` H16, `16-east-bk` H16, `17-coney` H12, `18-brighton` H12, `19-bay-ridge` H12, `20-jamaica-bay` H24, `21-far-rockaway` H14, and close views `d1` to `d10` at H3 to H5) plus two new ones: `s1-staten-island` H20 and `s2-legend-ne` H10 (where `maplines.json` has strokes at the Staten Island inset and the legend samples). Crop centres are my own (PDF points), so positions off the centre of a view carry perspective error; the numeric checks below do not.
-- Data checks: all 576 day nodes (drawn position) against `maplabels.json`; stroke bounding boxes in `maplines.json` (46 strokes); label presence tests (visible text) at H8 to H60 for borough, neighbourhood and 17 station names.
-- Not checked: trains by position (the train meshes could not be read; judged by eye in all 34 views: every train capsule sits on its drawn line, none visibly off), a full sweep of all names at every zoom.
+- Same as round 14: official crops `inspiration/mapcheck/official-r15-<view>-hNN.png`, app canvas `app-r15-<view>-hNN.jpg` (375x812 viewport, camera aimed with `controls.target` / `camera.position`, `step()` x8), same 32 views plus `d11` Atlantic, `d12` Forest Hills, `d13` Astor Pl, `d14` B'way-Lafayette and `e1` to `e8` (H3 spot checks, official crops only partly legible). App-left, official-right composites were read for every view listed. Page was loaded and trains had all arrived (291 trains).
+- Data check: 508 visible day nodes (`__subway.nodes.day`, drawn x,z) against `maplabels.json` through the `mapground.json` PDF transform. 41 nodes more than 4 points off, 22 more than 8, 12 more than 12. IMPORTANT: for big multi-line complexes the label X,Y is the label anchor, not the printed dot. Visual check shows Atlantic Av (`d11`), Forest Hills (`d12`), Jay St, Coney D43 (position), Court St R and Norwood sit within 1 to 3 points of the printed dot even though the data check lists 10 to 28. Do not chase those numbers.
+- Trains: B, W and Z are not running today (Saturday), so their bullets were not seen. Colours and letters checked for 1 2 3 4 5 6 7 A C D E F G J L M N Q R and S (FS, GS, H).
 
-## Round-13 items: status
+## Round-14 items: status
+1. Station dots off the printed dot: **FIXED for the named cases, CHANGED for the rest.** B'way-Lafayette (`d14`), Court Sq G22 (`d3`, `10`), Lorimer, Atlantic Av (`d11`), Forest Hills (`d12`), Jay St, Coney D43 position (`d10`) now sit on the printed place. Astor Pl 15.8 to 7.3 (still visibly south of the printed dot, `d13`); Bleecker 6.8, 8 St-NYU 7.4, 96 St Q 10, 103 St 6 9, Flatbush Av-Brooklyn College 5 10.9, Bay Ridge-95 St 10.5, Euclid Av 8.4, 149 St-Hostos 4 14 remain (see item 2 below).
+2. Black dots side by side: **FIXED.** One dot on 2/5 trunk (`9`), 8 Av B·C (`6`), Bergen, Carroll (`14`), Court Sq and Queensboro Plaza (`d3`, `10`), Queens Blvd (`11`, `12`), Beach 90/98/105 (`21`). Delancey-Essex not rechecked (`4` seen by eye: one dot).
+3. Black transfer links, Transfer box: **UNCHANGED, missing** (Times Sq to Bryant Pk to 5 Av, link west of Times Sq, box; `d5`, `d8`). App links that exist are hairlines, official about 4x thicker (`d3`, `d11`, `d14`).
+4. Borough names at overview: **UNCHANGED.** Manhattan shows at H8 to H16, Queens H12 to H30, The Bronx H12 to H20 only when the camera is on them; nothing at H36 and above (a stray one at H48). Brooklyn never appeared in my probes.
+5. Station names too big at overview: **UNCHANGED** (13 px at every height; at H48 names hide many stops and sit over lines).
+6. Neighbourhood names: **CHANGED (better).** LITTLE ITALY, EAST VILLAGE, LOWER EAST SIDE, NOHO, FiDi, CHINATOWN now show at H8 to H14. SOHO still not in the data; HARLEM exists in the data, shown in `6` only as part of other labels, not seen as a free name.
+7. Glow rings: **UNCHANGED** (yellow haze over Lower Manhattan at H48, green ring at Canal/6 in `d14`, faint orange at `d10`). Live status.
+8. Coney Island D43: **UNCHANGED shape.** Small tilted white oval, official is a larger round circle (`d10`).
+9. Station names hidden at H12 to H16: not rechecked this round (page text).
+10. Dot size at overview: **UNCHANGED** (dots 0.3 to 0.6 of line width at H48 to H114).
+11. Trains as capsules: **FIXED, replaced by bullets** (see below).
+12. Hairline artifacts: **UNCHANGED.** Lighter slivers in the blue Queens Blvd stripe (`12`, around (230,910) and (440,965)); sliver at the Fulton/Lafayette crossing (`d7`, `d11` shows small green/orange specks at the Atlantic crossing).
+13. Thin gray outline on official lines: **UNCHANGED**, cosmetic.
+14. Staten Island Railway: **UNCHANGED**, not drawn.
+15. Labels over strokes: not rechecked.
+16. Known low priority: unchanged.
 
-1. **Second strands square-cut / floating / stray stub: FIXED.**
-   - 7 express lens (Roosevelt Av to Junction Blvd to Mets-Willets): both strands taper into the white stops, same shape as the official (`d2-7-lens`, `12-jackson-hts`, `11-queens-blvd`).
-   - F branch at Delancey: joins the B·D strand smoothly (`d6`, `4-delancey`).
-   - Canal St: one yellow branch from the white dot, no stray stub (`d4`).
-2. **Queens Blvd fourth stripe dashed: FIXED.** Four continuous stripes, orange / yellow / orange / blue, same order as the official (`d1`, `11-queens-blvd`). Faint lighter hairlines inside the blue stripe near X 740 to 800 (minor, new item 17).
-3. **B·D at Grand St, two strands nearly overlapping: FIXED.** One strand of normal width, branch shape equals the official (`d6`).
-4. **Scratchy slivers at Fulton G36 / Lafayette Av C: CHANGED.** The crossing is clean in most of it; a few thin broken blue and dark hairlines remain at the green/blue/red crossing (about X 675 to 690, Y 525 to 545; `d7`, `2-fulton`). Minor.
-5. **Two black dots (peanut) where the official has one: UNCHANGED** (item 4 below).
-6. **Times Sq / Bryant Pk / 5 Av transfer link and the "Transfer 6:00am-11:59pm only" box: UNCHANGED, still missing** (item 3 below). The official also draws a thick black link west of Times Sq (to the Port Authority side) that is absent too (`d8`).
-7. **Borough names missing at overview: CHANGED (partly).** Manhattan, Brooklyn and Queens now show at about H12 to H24 when the camera is near them, The Bronx at H8 to H16 only when the camera is on the far north-east corner (X 649, Y 1611). At H30 and above (H48, H60, H114) none show (item 5).
-8. **Station names 3x to 6x too big at overview: UNCHANGED** (live screenshot at H48: names cover lines and one another, "Wakefield-241 St" is cut by the top bar).
-9. **Station names missing at H12: CHANGED (better).** Burnside Av, 225 St, Marble Hill, Elmhurst Av, 67 Av, Nostrand Av, Seneca Av, Spring St now show at H12. Still hidden at H12 and H16: Park Place, Botanic Garden, Wilson Av, West 8 St, Jamaica Center, Brooklyn Bridge-City Hall. Hidden at H12 but shown at H16: Bowery, Winthrop St, Cortelyou Rd.
-10. **Labels sit on top of strokes: not rechecked** (names are page text, not in the saved images); live check showed no new case.
-11. **Coney Island terminal D43: UNCHANGED.** A small tilted white oval, about half the diameter of the official round circle (`d10`).
-12. **Place names missing:** HARLEM and SOHO still not in the data (the build script replaces the PDF's run-together "ITALYSOHO" by ITALY). LITTLE ITALY, NOHO, EAST VILLAGE and LOWER EAST SIDE are in the data but were not visible at H8, H10, H14 or H20 (only CHINATOWN shows in lower Manhattan): **CHANGED for the worse** (round 13 listed LITTLE ITALY as present).
-13. **Dot size at overview: UNCHANGED** (tiny dots against thick lines at H114).
-14. **Labels far from dots: not rechecked** (page text).
-15. **Soft glow rings: UNCHANGED, now more visible.** A large red/pink halo around Atlantic Av-Barclays Ctr (about 270 px across at H16, `15-prospect-flatbush`), a yellow haze at Brighton (`20-jamaica-bay`, `17`), a faint purple glow under Times Sq (`d8`). Live-status glow; not on the official map.
-16. **Known low priority: UNCHANGED** (see end of list). One removal: **Jamaica Center E/J·Z overlap is now the same as the official** (brown J·Z drawn over the E blue for the last stretch, `13-jamaica`), drop it from the list.
+## Trains as route bullets (new)
+- Letters read correctly and upright on screen for all running routes; colours match the route's printed colour (red 1·2·3, green 4·5·6, purple 7, blue A·C·E, orange B·D·F·M, light green G, brown J, gray L and S, black letter on yellow N·Q·R). All bullets sit on their own line, none off a stroke.
+- Size: about 85 px across at H4, 38 px at H10 to H14 (2x the line width), 30 px at H24, about 22 px at H48, 28 px at H114 (3x to 4x the line width). At H114 and H48 they pile up (Lower Manhattan, Coney, Sea Beach) and hide the lines and dots.
+- They are drawn over station symbols and hide them: B'way-Lafayette white dot under two M bullets (`d14`), Prince St under a Q, Greenpoint Av under two G (`10`), Times Sq edge under a 2 (`d8`). Black dots peek out beside bullets at 65 St (`12`). Overlapping trains stack as two circles (D D, N N, G G).
+- Bullets are a bit squashed (ellipse) by the camera tilt; official bullets do not appear on the printed lines at all, so these are additions.
+- Not verifiable today: B, W, Z, T, SIR bullets.
 
-## What the new line source got right (checked, no action)
-Grand St/Chinatown, Canal St, Delancey, the 7 lens, Queens Blvd stripes, Fulton St/Lafayette Av and the Atlantic complex shape, B·D pair and 182-183 Sts lens, 2/5 and 6 Bronx strands, Bronx express strands, Queens Plaza/Court Sq loop, Jamaica, Rockaway branches, Brighton and Sea Beach, Coney terminal approach, the gray S shuttles (42 St, Franklin Av, Broad Channel). Not drawn, correctly: PATH, LIRR, AirTrain, bus dotted lines, Staten Island Railway (the SIR stroke exists in `maplines.json` as `ACE[9]`, X 45 to 316, Y 39 to 371, but nothing is drawn there; Staten Island land is also not drawn, `s1`), and the legend samples (strokes at X 1224 to 1284, Y 1460 to 1554 in `123`, `456`, `BDFM`, `NQRW`, `ACE`; nothing drawn at the legend, `s2`). No line is missing or doubled.
+## New
+17. **Line colours washed out.** Sampled app vs official: yellow (248,213,83) vs (255,212,32), orange (229,136,59) vs (245,130,32), blue (45,105,177) vs (0,106,186), green (69,155,94) vs a strong green, red (216,76,70) vs (239,59,61), purple (145,65,145) vs (160,60,150). Visible in every side by side.
+18. **Station symbols lack the thin white ring** the official draws round black dots (visible on all three colours at close zoom), and thick black outlines of the complex circles (Atlantic, Canal) are a hairline in the app (`d11`, `d14`).
+19. **Square-cut stroke ends** beyond a terminal dot: orange stroke pokes past the Forest Hills capsule (`d12`), blue past Beach 116 St dot (`21`).
+20. **Whole-city view** (H114): map occupies the lower left with roughly 60% empty ocean; no names.
 
-## Ranked list of what is new or still wrong (most visible first)
-
-1. **Station dots away from the printed dot (data check, drawn position vs `maplabels.json`).** Over 8 points off: Atlantic Av-Barclays Ctr 20 to 29 (white dots at (697,526), official (676,506)), Forest Hills-71 Av 15 to 24, Coney Island D43 19, Astor Pl 15.8, Court Sq G22 11.5, Lorimer St 11.3, Flatbush Av-Brooklyn College 10.8, B'way-Lafayette D21 10.7, Bay Ridge-95 St 10.5, Norwood-205 St 10.1, 96 St Q05 10.1, Jay St-MetroTech 9.9, 103 St 624 9.3, Euclid Av 8.6, Kew Gardens 8.2. Visible example: B'way-Lafayette white dot is drawn at the orange/yellow crossing (349,680); the official has it at the orange/green crossing (360,680) (`app-r14-d4-canal-yellow-h4.jpg` against `official-r14-d4-canal-yellow-h4.png`). (D08 174-175 Sts and 181 St 111 show 63 and 29 off only because their maplabels entries are wrong; the app is right.) 35 nodes are more than 4 points off, 12 more than 12 points.
-2. **Two black dots side by side where the official has one dot (peanut): UNCHANGED.** 2/5 trunk in the Bronx (Nereid to Pelham Pkwy, `9-bronx-north`), 8 Av B·C in Harlem (135 St, 116 St, 103 St, `6-harlem`), Bergen St, Carroll St, Smith-9 Sts F·G (`14-downtown-bk`), Court Sq G22 and Queensboro Plaza (`10-court-sq`, `d3`), Elmhurst Av, Grand Av and other Queens Blvd stops (`d1`, `d2`, `12`), Delancey St-Essex St (official is one long black capsule, app two dots, `4-delancey`), 4 Av trunk, Beach 90/98/105 (`21`).
-3. **Black transfer links missing.** Times Sq (241.5,858.7) to 42 St-Bryant Pk (289.2,852.5) to 5 Av (332.9,856.3) to Grand Central, the black link west of Times Sq, and the "Transfer 6:00am-11:59pm only" box (`d5`, `d8`, `d9`). Official links are bolder (about 0.5 pt) than the app's hairline links at Atlantic Av, Court Sq, Jackson Hts and Fulton.
-4. **Borough names missing at overview zoom** (H36 and above: Manhattan, Queens, Brooklyn, The Bronx absent; The Bronx only near the far north-east corner). `app-r14-0-whole-city-h114.jpg`, `-1-manhattan-h48.jpg` against the official crops.
-5. **Station names 3x to 6x the official size at overview zoom** (H30 to H114), covering lines and overlapping. Live screenshot at H48.
-6. **Neighbourhood names missing:** LITTLE ITALY, NOHO, EAST VILLAGE, LOWER EAST SIDE hidden at H8 to H20 (only CHINATOWN shows); SOHO and HARLEM not in the data. `-3-lowermanh-h14`, `-4-delancey-h8`, `-6-harlem-h12`.
-7. **Glow rings not on the official map:** red halo at Atlantic Av, yellow haze at Brighton, purple glow at Times Sq (live status). `-15-prospect-flatbush-h16`, `-20-jamaica-bay-h24`, `-d8-times-sq-h3`.
-8. **Coney Island terminal D43** small tilted oval, half the size of the official circle. `-d10-coney-terminal-h4`.
-9. **Station names hidden at H12 to H16:** Park Place, Botanic Garden, Wilson Av, West 8 St, Jamaica Center, Brooklyn Bridge-City Hall (never at H12 or H16); Bowery, Winthrop St, Cortelyou Rd at H12 only.
-10. **Dot size at overview:** dot is 0.3 to 0.6 of the line width at H48 to H114; official is about 1.5x. `-0-whole-city-h114`, `-1-manhattan-h48`.
-11. **Trains drawn as white-rimmed capsules** that cover station dots (B'way-Lafayette, 49 St, Hoyt, Times Sq) and look like transfer ovals (`d4`, `d8`). Trains sit on their lines everywhere checked.
-12. **Tiny hairline artifacts:** thin blue/dark slivers at the Fulton/Lafayette crossing (`d7`); a faint lighter line inside the blue Queens Blvd stripe near X 740 to 800 (`11`, `12`); a hairline seam where the gray 42 St shuttle crosses the orange 6 Av strand (`d5`, about (365,745)).
-13. **Lines are outlined with a thin gray hairline on the official map** (visible on yellow, orange, blue at close zoom); the app strokes have none. Cosmetic. `d9`, `d10`.
-14. **Staten Island Railway and Staten Island land not drawn** (the SIR inset is a printed part of the official map; low, listed as not subway-like for this check). `s1`.
-15. **Labels sit over strokes or far from dots (page text, not rechecked this round):** Jay St-MetroTech, Hoyt-Schermerhorn, Coney Island-Stillwell Av over West 8 St, Ozone Park-Lefferts, Elmhurst Av and Grand Av-Newtown labels. Unchanged from round 13.
-16. **Known, low priority (unchanged):** live trains on another colour (17 off-colour segments during service changes); dashed lines (5 Nereid to E 180 St, blue and white dashed A/S at the Rockaways and Broad Channel, rush-hour peak-direction express, Z/J dashes); roads, PATH, LIRR, Metro-North, AirTrain, bridge names, bus lines; route bullets, rotated street and station names, ADA and airport icons, legend, streets.
-
-## Per-area notes
-- **Lower Manhattan** (`-2-fulton-h6`, `-3-lowermanh-h14`, `d4`, `d6`, `d7`): all lines and branches now match; dot positions off at B'way-Lafayette (item 1); neighbourhood names missing (item 6).
-- **Midtown** (`-5-midtown-h10`, `d5`, `d8`, `d9`): lines, round white stops, The Pond right; links missing (item 3).
-- **Harlem, Inwood, Bronx** (`-6`, `-7`, `-8`, `-9`): both B·D strands, 2/5 and 4 strands, lenses correct; peanuts (item 2).
-- **Queens** (`-10`, `-11`, `-12`, `-13`, `d1` to `d3`): 7 lens and four stripes now correct; Court Sq/Queensboro peanuts; Court Sq and Lorimer dots off.
-- **Brooklyn** (`-14` to `-19`): bundle and Atlantic complex shape correct; glow ring (item 7); Smith-9 and Bergen/Carroll peanuts; Atlantic and Coney dots off.
-- **Jamaica Bay, Rockaways** (`-20`, `-21`): bay, refuge, both branches match; yellow glow at Brighton in the corner of `-20`.
-- **Whole city** (`-0-whole-city-h114`): all four boroughs and lines match the official outline; no borough names, big names, small dots (items 4, 5, 10).
+## Ranked list (most visible first)
+1. Line colours washed out against the official (new 17).
+2. Trains hide station dots and are 2x to 4x line width at overview, piling up (bullets).
+3. Times Sq to Bryant Pk to 5 Av link, west link and Transfer box missing; links too thin.
+4. Borough names absent at overview.
+5. Station names far too large at overview (13 px fixed).
+6. Dots still 7 to 10 points off: Astor Pl, Bleecker, 8 St-NYU, 96 St Q, 103 St 6, Flatbush Av-Brooklyn College, Bay Ridge-95 St, Euclid Av, 149 St-Hostos.
+7. Coney Island D43 small tilted oval instead of round circle.
+8. SOHO (and a free-standing HARLEM) name missing.
+9. Dot size at overview too small.
+10. No white ring on black dots, hairline complex circles (new 18).
+11. Glow rings (live status).
+12. Square stroke ends past terminals (new 19).
+13. Hairline slivers (Queens Blvd blue stripe, Fulton/Lafayette).
+14. Gray hairline edge on official lines.
+15. Staten Island Railway not drawn.
+16. Known low priority: dashed lines, roads/PATH/LIRR/AirTrain, legend, rotated names, icons, off-colour trains in service changes.

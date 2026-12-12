@@ -160,6 +160,9 @@ h3 { margin: 0; font-size: 16px; }
 .label.place.park { font-size: 10px; font-family: "Times New Roman", Times, serif; color: #4a7fbd; }
 .label.small .nm { font-size: 10px; line-height: 11px; }
 .label.small .rt { font-size: 8px; line-height: 10px; }
+.label.tiny .nm { font-size: 8.5px; line-height: 9.5px; }
+.label.tiny .rt { font-size: 7px; line-height: 8.5px; }
+.label.tiny .rt .isa { width: 8px; height: 8px; }
 .label.place.water { font-size: 14px; font-family: "Times New Roman", Times, serif; font-style: italic; color: #4a7fbd; }
 .label.borough {
   font-size: 26px; font-weight: 700; color: #939597; text-shadow: none; letter-spacing: -0.01em;
