@@ -710,10 +710,14 @@ function layoutStations() {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const r = tubeRadius.value, top = r * 1.12, t = r * 0.25;
   let w = 0;
-  // bold symbols when zoomed in; when the whole city is on screen they shrink toward the line
-  // width so neighbouring stations don't merge into beads
+  // bold symbols when zoomed in; zoomed out, where the map puts stations only a few pixels apart,
+  // a local stop shrinks to a small dot inside the line (Simon, 2026-12-12: "huge and ugly black
+  // dots") and the white transfer symbols shrink toward the line width
   const far = Math.min(1, Math.max(0, (state.wpp - 0.01) / 0.04));
-  const kLocal = 1.3 - 0.15 * far, kExpress = 1.6 - 0.25 * far, kInner = 1.05 - 0.2 * far;
+  // (local stops by their own ramp: as wide as the line with Manhattan filling a phone, a small dot
+  // inside it with the whole city in view)
+  const dotFar = Math.min(1, Math.max(0, (state.wpp - 0.025) / 0.055));
+  const kLocal = 1.3 - 0.75 * dotFar, kExpress = 1.6 - 0.3 * far, kInner = 1.05 - 0.2 * far;
   const off = SLOT_W * r;
   for (const n of nodeList) {
     // sit on the trunk's slot at the current line width, on top of whatever crosses there
@@ -1097,8 +1101,11 @@ function consistCars(v, trip, len, lenK, n) {
   const cars = [];
   const L = len * lenK;
   if (v.shape) {
+    // only the cars that fit on the track behind the front: a train just out of its terminal is not
+    // drawn past the end of the line (Simon, 2026-12-12: the L "sticking out" at 8 Av)
+    n = Math.max(1, Math.min(n, Math.floor(v.s / L + 0.15)));
     for (let i = 0; i < n; i++) {
-      const c = v.s - (i + 0.5) * L;
+      const c = Math.max(L * 0.5, v.s - (i + 0.5) * L);
       const [xf, zf] = pointAt(v.shape, c + L * 0.35), [xb, zb] = pointAt(v.shape, c - L * 0.35);
       const h = Math.atan2(zf - zb, xf - xb);
       const mx = (xf + xb) / 2, mz = (zf + zb) / 2, [sx, sz] = sideAt(v.shape, c), off = trainOffset(trip, mx, mz);
