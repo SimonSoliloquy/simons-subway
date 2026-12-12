@@ -675,7 +675,7 @@ const isExpressStop = (id, group) => {
   const st = net.stations.get(id);
   return (st ? routesOf(st) : group).some((r) => expressStops.get(r)?.has(id));
 };
-let nodeMesh, nodeInner, linkOuter, pillInner, stationList, nodeList, linkList;
+let nodeHalo, nodeMesh, nodeInner, linkOuter, pillInner, stationList, nodeList, linkList;
 const nodeLists = { day: [], night: [] }, linkLists = { day: [], night: [] };
 const adaMeshes = {};
 function buildNodes(mode) {
@@ -753,6 +753,10 @@ function buildStations() {
   const disc = new THREE.CylinderGeometry(1, 1, 1, 24).translate(0, 0.5, 0);
   nodeMesh = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ color: C.white }), maxNodes);
   nodeInner = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ color: C.white }), maxNodes);
+  // the thin white edge the map gives every black stop, lifting it off its line
+  nodeHalo = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ color: C.white, transparent: true, depthTest: false, depthWrite: false }), maxNodes);
+  nodeHalo.frustumCulled = false; nodeHalo.renderOrder = 19; nodeHalo.count = 0;
+  scene.add(nodeHalo);
   const bar = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const maxLinks = Math.max(linkLists.day.length, linkLists.night.length, 1);
   linkOuter = new THREE.InstancedMesh(bar, new THREE.MeshBasicMaterial({ color: C.white }), maxLinks);
@@ -829,6 +833,11 @@ function onStroke(n) {
   const k = net.mapStrokes && strokeGroup(n.route);
   if (!k) return null;
   const dot = officialDot(n.st), tx = dot ? dot[0] : n.bx, tz = dot ? dot[1] : n.bz;
+  // the map's own dot, where it prints one near (a local stop on the edge of its trunk: 50 St on
+  // the 1, 49 St on the N·R·W); onto the stroke only without one
+  // (a station on one trunk only: one on several has a symbol per trunk, each on its own stroke)
+  if (dot && net.mapLabels?.get(n.st.id)?.anchor && Math.hypot(dot[0] - n.bx, dot[1] - n.bz) < 0.5
+    && nodeList.filter((m) => m.st.id === n.st.id).length === 1) return (n.onStroke = dot);
   let best = null, bd = Infinity;
   for (const pl of net.mapStrokes[k]) for (let i = 0; i + 3 < pl.length; i += 2) {
     const ax = pl[i], az = pl[i + 1], dx = pl[i + 2] - ax, dz = pl[i + 3] - az, L = dx * dx + dz * dz || 1;
@@ -979,6 +988,7 @@ function layoutStations() {
     }
     if (t1 - t0 > 1e-6) ovals.push({ x: cx + ux * (t0 + t1) / 2, z: cz + uz * (t0 + t1) / 2, len: t1 - t0, ang: th, y, white, ada: ms.every((n) => n.st.ada !== 0) });
   }
+  let nh = 0;
   nodeList.forEach((n, i) => {
     const y = n.y;
     const dim = state.ada && n.st.ada === 0; // non-accessible: a small grey dot
@@ -986,6 +996,11 @@ function layoutStations() {
     const rad = n.hide ? 0 : dim ? r * 0.8 : r * (n.white ? kExpress * (big || 1) : kLocal * n.shrink);
     m.compose(p.set(n.x, y, n.z), q, s.set(rad, t, rad));
     nodeMesh.setMatrixAt(i, m);
+    if (!n.white && !n.hide && rad > 0) {
+      m.compose(p.set(n.x, y - t * 0.2, n.z), q, s.set(rad + r * 0.22, t, rad + r * 0.22));
+      nodeHalo.setMatrixAt(nh++, m);
+      m.compose(p.set(n.x, y, n.z), q, s.set(rad, t, rad));
+    }
     nodeMesh.setColorAt(i, dim ? _grey : _ink);
     if (n.white && !dim) {
       const ri = r * kInner + r * kExpress * ((big || 1) - 1);
@@ -1030,6 +1045,7 @@ function layoutStations() {
   linkOuter.count = nl;
   nodeMesh.count = nodeList.length;
   nodeInner.count = w;
+  nodeHalo.count = nh; nodeHalo.instanceMatrix.needsUpdate = true;
   for (const mesh of [nodeMesh, nodeInner, linkOuter]) mesh.instanceMatrix.needsUpdate = true;
   if (nodeMesh.instanceColor) nodeMesh.instanceColor.needsUpdate = true;
   if (linkOuter.instanceColor) linkOuter.instanceColor.needsUpdate = true;
@@ -1187,7 +1203,7 @@ const _v = new THREE.Vector3();
 function showLabel(l, on) {
   if (l.shown !== on) { l.shown = on; l.el.style.display = on ? '' : 'none'; if (!on && l.leader) l.leader.style.display = 'none'; }
 }
-const placedLabels = [], _lb = new THREE.Vector3(), _lb2 = new THREE.Vector3();
+const placedLabels = [], _lb = new THREE.Vector3(), _lb2 = new THREE.Vector3(), _mc = new THREE.Vector3(), _md = new THREE.Vector3();
 const dotScreen = [], drawnAt = new Map();
 function updateLabels() {
   const show = state.showLabels;
@@ -1242,6 +1258,42 @@ function updateLabels() {
     // map, the text staying upright) and the same distance, at this map's type size (12 px for the
     // map's 6.9 pt). Names the map does not show are put to the right.
     const rec = l.rec, a = l.anchor;
+    // As printed (Simon, 2026-12-12: names "way too far from the dots and way too big"): the
+    // map's own name block, at its place and its size, growing and shrinking with the map like
+    // the map itself; only beyond legible sizes (under 7 px, over 15 px) is the size held, and
+    // the block's offset from its symbol scaled with it, so it stays beside its symbol.
+    if (net.mapGround && rec?.cX !== undefined) {
+      const c = pdfWorld(rec.cX, rec.cY), d0 = pdfWorld(rec.X, rec.Y), y0 = (st.members ? complexTop(st) : stationTop(st)) + 0.08;
+      _mc.set(c[0], y0, c[1]).project(camera); _md.set(d0[0], y0, d0[1]).project(camera);
+      const dxs = ((_md.x + 1) / 2) * innerWidth, dys = ((1 - _md.y) / 2) * innerHeight;
+      const cxs = ((_mc.x + 1) / 2) * innerWidth, cys = ((1 - _mc.y) / 2) * innerHeight;
+      const fontPx = (6.91 * MAP_KM_PER_PT) / (state.wpp || 1), f = Math.min(15, Math.max(7, fontPx)), k = f / fontPx;
+      let cx = dxs + (cxs - dxs) * k, cy = dys + (cys - dys) * k;
+      const sc = f / 12, w = l.w * sc, h = l.h * sc;
+      // never on its own symbol: at least clear of the dot by a little (the printed place is read
+      // from the type's average widths, which runs tight)
+      const clear = (tubeRadius.value * 1.7) / (state.wpp || 1) + 2;
+      if (!rec.ang) {
+        if (rec.side === 'left') cx = Math.min(cx, dxs - clear - w / 2);
+        else if (rec.side === 'right') cx = Math.max(cx, dxs + clear + w / 2);
+        else if (cy < dys) cy = Math.min(cy, dys - clear - h / 2); else cy = Math.max(cy, dys + clear + h / 2);
+      }
+      const bx0 = cx - w / 2, by0 = cy - h / 2;
+      // (our type sets a little wider than the map's: a name that would meet another gives way to
+      // the busier one; a slight touch is allowed)
+      const ix = w * 0.12, iy = h * 0.15;
+      if (placedLabels.some((q) => bx0 + ix < q[2] && bx0 + w - ix > q[0] && by0 + iy < q[3] && by0 + h - iy > q[1])) { l.why = 'overlap'; showLabel(l, false); continue; }
+      if (bx0 + w < 0 || bx0 > innerWidth || by0 + h < 0 || by0 > innerHeight) { l.why = 'view'; showLabel(l, false); continue; }
+      placedLabels.push([bx0, by0, bx0 + w, by0 + h]);
+      const align = rec.align || 'left';
+      if (l.align !== align) { l.align = align; el.style.textAlign = align; el.style.transformOrigin = '0 0'; }
+      if (l.size) { l.size = ''; el.classList.remove('small', 'tiny'); }
+      showLabel(l, true);
+      el.style.opacity = 1;
+      el.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) rotate(${-(rec.ang || 0)}deg) scale(${sc.toFixed(3)}) translate(-50%, -50%)`;
+      if (l.leader) l.leader.style.display = 'none';
+      continue;
+    }
     // from the symbol as drawn, not the station's own point
     const da = drawnAt.get(a.id);
     if (da) _lb.set(da[0] / da[3], da[1] / da[3], da[2] / da[3]);

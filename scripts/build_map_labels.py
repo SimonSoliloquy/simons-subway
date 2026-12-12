@@ -424,13 +424,16 @@ for sid, s in stations.items():
         dx, dz = inv_lin(LT, c[0] - X, c[1] - Y)
         rec.update({'blk': blk_index[id(b)], 'lines': lines, 'dx': round(dx, 4), 'dz': round(dz, 4), 'align': al,
                     'side': 'left' if c[0] - X < -2 else 'right' if c[0] - X > 2 else 'mid',
-                    'pt': round(math.hypot(c[0] - X, c[1] - Y), 1), 'gap': round(gap, 1), 'ang': round(b[0]['ang'], 1)})
+                    'pt': round(math.hypot(c[0] - X, c[1] - Y), 1), 'gap': round(gap, 1), 'ang': round(b[0]['ang'], 1),
+                    # the printed name block's centre (with its line list), PDF points
+                    'cX': round(c[0], 2), 'cY': round(c[1], 2)})
     if not best and sid in NAME_DIR:
         # a name not read from the map, put on the side the map puts it
         ddx, ddy, ppt = NAME_DIR[sid][:3]; ll = math.hypot(ddx, ddy)
         dx, dz = inv_lin(LT, ddx / ll * ppt, ddy / ll * ppt)
         rec.update({'lines': NAME_TEXT.get(sid) or [s['name']], 'dx': round(dx, 4), 'dz': round(dz, 4), 'align': 'left' if ddx > 0 else 'right',
-                    'side': 'right' if ddx > 0.3 else 'left' if ddx < -0.3 else 'mid', 'pt': ppt, 'gap': NAME_DIR[sid][3] if len(NAME_DIR[sid]) > 3 else 0, 'ang': 0})
+                    'side': 'right' if ddx > 0.3 else 'left' if ddx < -0.3 else 'mid', 'pt': ppt, 'gap': NAME_DIR[sid][3] if len(NAME_DIR[sid]) > 3 else 0, 'ang': 0,
+                    'cX': round(X + ddx / ll * ppt, 2), 'cY': round(Y + ddy / ll * ppt, 2)})
     if sid in NAME_TEXT and 'lines' in rec: rec['lines'] = NAME_TEXT[sid]
     if rec: out[sid] = rec
 json.dump({'source': 'https://www.mta.info/map/36946 (MTA subway map, December 2026)', 'scale': round(scale, 3), 'nameSize': NAME_SIZE, 'stations': out},
