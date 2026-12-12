@@ -234,7 +234,7 @@ export class TrainRenderer {
 // At map zoom a train is a flat capsule in its route's colour with a white rim and a thin dark edge,
 // laid on its line like the map's own symbols (Simon, 2026-12-12: "the trains on the line look
 // terrible" as pale boxes). Up close, where a real train is big enough to see, the cars take over.
-const TOKEN_ASPECT = 2.6; // length : width
+const TOKEN_ASPECT = 1.9; // a bullet's diameter : the token width
 function capsule(ctx, x, y, w, h) {
   const r = h / 2;
   ctx.beginPath();
@@ -251,45 +251,105 @@ function tokenTextures() {
   const fill = canvasTex(W_, H_, (ctx) => { ctx.fillStyle = '#fff'; capsule(ctx, 18, 18, W_ - 36, H_ - 36); ctx.fill(); });
   return { rim, fill };
 }
+// Trains at map zoom are the map's own route bullets (Simon, 2026-12-12: the white-rimmed capsules
+// "look terrible" and read as transfer ovals): a circle in the route's colour with its letter,
+// white (black on yellow, as printed), with a thin white edge to stand off its own line.
+const BULLETS = ['1', '2', '3', '4', '5', '6', '7', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'J', 'L', 'M', 'N', 'Q', 'R', 'S', 'W', 'Z', 'T', 'SIR'];
+const ATLAS_N = 5, CELL = 96;
+function bulletAtlas() {
+  const c = document.createElement('canvas');
+  c.width = c.height = ATLAS_N * CELL;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  BULLETS.forEach((b, i) => {
+    const x = (i % ATLAS_N) * CELL + CELL / 2, y = Math.floor(i / ATLAS_N) * CELL + CELL / 2;
+    ctx.font = `bold ${b.length > 1 ? 34 : 66}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+    ctx.fillText(b, x, y + 4);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+export function bulletOf(route) {
+  const r = String(route || '').replace(/X$/, '');
+  if (['GS', 'FS', 'H'].includes(r)) return 'S';
+  if (r === 'SI') return 'SIR';
+  return BULLETS.includes(r) ? r : 'S';
+}
+const YELLOW = new Set(['N', 'Q', 'R', 'W']);
 export class TokenRenderer {
   constructor(scene, max = 1200) {
-    const { rim, fill } = tokenTextures();
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const mat = (map) => new THREE.MeshBasicMaterial({ map, color: 0xffffff, transparent: true, depthTest: false, depthWrite: false });
-    this.rim = new THREE.InstancedMesh(geo, mat(rim), max);
-    this.fill = new THREE.InstancedMesh(geo, mat(fill), max);
-    this.halo = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: rim, color: 0xffffff, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }), 16);
-    // over the lines, under the station symbols (20, 21), as a train standing at a station is on the map
-    this.halo.renderOrder = 16; this.rim.renderOrder = 17; this.fill.renderOrder = 18;
-    for (const m of [this.halo, this.rim, this.fill]) {
+    this.aColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3);
+    this.aCell = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2);
+    geo.setAttribute('aColor', this.aColor); geo.setAttribute('aCell', this.aCell);
+    for (const a of [this.aColor, this.aCell]) a.setUsage(THREE.DynamicDrawUsage);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthTest: false, depthWrite: false,
+      uniforms: { atlas: { value: bulletAtlas() }, n: { value: ATLAS_N } },
+      vertexShader: `
+        attribute vec3 aColor; attribute vec2 aCell;
+        varying vec2 vUv; varying vec3 vColor; varying vec2 vCell;
+        void main() {
+          vUv = uv; vColor = aColor; vCell = aCell;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform sampler2D atlas; uniform float n;
+        varying vec2 vUv; varying vec3 vColor; varying vec2 vCell;
+        void main() {
+          vec2 p = vUv - 0.5;
+          float d = length(p) * 2.0, aa = fwidth(d);
+          float outer = 1.0 - smoothstep(1.0 - aa, 1.0, d);
+          if (outer <= 0.0) discard;
+          float inner = 1.0 - smoothstep(0.78 - aa, 0.78, d);
+          float edge = smoothstep(0.9 - aa, 0.9, d);
+          // a dark outer ring, then white, then the colour: it stands off a line of its own colour
+          vec3 col = mix(mix(vec3(1.0), vec3(0.08), edge), vColor, inner);
+          // the letter, upright on the map
+          // (the canvas is flipped into the texture: its rows count up from the bottom)
+          vec2 cell = vCell.x < 0.0 ? vec2(-vCell.x - n, vCell.y) : vCell;
+          float a = texture2D(atlas, (vec2(cell.x, n - 1.0 - cell.y) + vUv) / n).a * inner;
+          vec3 ink = vCell.x < 0.0 ? vec3(0.0) : vec3(1.0);
+          col = mix(col, ink, a);
+          gl_FragColor = vec4(col, outer);
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.mesh = new THREE.InstancedMesh(geo, mat, max);
+    this.halo = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }), 16);
+    // over the lines and the station symbols (20, 21): a train at a station stays in sight
+    this.halo.renderOrder = 22; this.mesh.renderOrder = 23;
+    for (const m of [this.halo, this.mesh]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; scene.add(m);
     }
     this.max = max;
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3();
-    this._up = new THREE.Vector3(0, 1, 0);
   }
   begin() { this.n = 0; this.nh = 0; }
-  /** x, y, z: centre; h: heading (rad); w: width (km); color: THREE.Color; halo: a colour for a selected train */
-  add(x, y, z, h, w, color, halo = null) {
+  /** x, y, z: centre; h: heading (unused: the letter stays upright); w: diameter (km); color: THREE.Color;
+   *  halo: a colour for a selected train; route: the train's route */
+  add(x, y, z, h, w, color, halo = null, route = '') {
     if (this.n >= this.max) return;
-    this._q.setFromAxisAngle(this._up, -h);
-    this._m.compose(this._p.set(x, y, z), this._q, this._s.set(w * TOKEN_ASPECT, 1, w));
-    this.rim.setMatrixAt(this.n, this._m);
-    this.rim.setColorAt(this.n, WHITE);
-    this.fill.setMatrixAt(this.n, this._m);
-    this.fill.setColorAt(this.n, color);
+    const d = w * TOKEN_ASPECT;
+    this._m.compose(this._p.set(x, y, z), this._q, this._s.set(d, 1, d));
+    this.mesh.setMatrixAt(this.n, this._m);
+    const b = bulletOf(route), i = BULLETS.indexOf(b);
+    this.aColor.setXYZ(this.n, color.r, color.g, color.b);
+    // (a negative column marks a black letter; the shader takes its absolute cell)
+    this.aCell.setXY(this.n, i % ATLAS_N, Math.floor(i / ATLAS_N));
+    if (YELLOW.has(b)) this.aCell.setX(this.n, -(i % ATLAS_N) - ATLAS_N);
     this.n++;
     if (halo && this.nh < 16) {
-      this._m.compose(this._p, this._q, this._s.set(w * TOKEN_ASPECT * 1.9, 1, w * 2.6));
+      this._m.compose(this._p, this._q, this._s.set(d * 1.8, 1, d * 1.8));
       this.halo.setMatrixAt(this.nh, this._m); this.halo.setColorAt(this.nh, halo); this.nh++;
     }
   }
   end() {
-    this.rim.count = this.fill.count = this.n; this.halo.count = this.nh;
-    for (const m of [this.rim, this.fill, this.halo]) {
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    }
+    this.mesh.count = this.n; this.halo.count = this.nh;
+    for (const m of [this.mesh, this.halo]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    this.aColor.needsUpdate = true; this.aCell.needsUpdate = true;
   }
 }
 export { TOKEN_ASPECT };

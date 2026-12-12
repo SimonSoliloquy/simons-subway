@@ -571,6 +571,10 @@ function buildLines() {
 // stroke made lenses, dashes and stubs). Kept: strokes that run along a route of their colour
 // (within 0.25 km; the legend's samples and PATH do not). Route track with no printed stroke of its
 // colour nearby stays drawn from the route. Trains still run on their routes' track.
+function strokeGroup(route) {
+  if (['GS', 'FS', 'H'].includes(route)) return 'S';
+  return Object.keys(STROKE_ROUTE).find((k) => k !== 'S' && k.includes(route.replace(/X$/, '')[0]));
+}
 const STROKE_ROUTE = { 123: '1', 456: '4', 7: '7', ACE: 'A', BDFM: 'B', NQRW: 'N', JZ: 'J', L: 'L', G: 'G', S: 'GS' };
 function buildMapStrands() {
   if (!net.mapStrokes) return;
@@ -582,7 +586,7 @@ function buildMapStrands() {
     }
   };
   const near = (set, x, z, R) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) if (set.has(`${cx + a},${cz + b}`)) return true; return false; };
-  const groupOf = (route) => Object.keys(STROKE_ROUTE).find((k) => (k === 'S' ? ['GS', 'FS', 'H'].includes(route) : k.includes(route.replace(/X$/, '')[0])));
+  const groupOf = strokeGroup;
   // each colour's route track, and each colour's printed strokes
   const routeCov = new Map(), strokeCov = new Map();
   for (const [route, parts] of routeOffsetLines.day) {
@@ -798,6 +802,35 @@ function officialPill(x, z) {
   }
   return best;
 }
+// Where the official map prints a symbol: its station's dot (maplabels.json, PDF points), moved onto
+// the printed stroke of the symbol's own colour (the day lines are those strokes). Once per symbol.
+function pdfWorld(X, Y) {
+  const t = net.mapGround?.pdf;
+  if (!t) return null;
+  const qx = X - t[2], qz = -Y - t[3];
+  return [t[0] * qx - t[1] * qz + t[4], t[0] * qz + t[1] * qx + t[5]];
+}
+function officialDot(st) {
+  const rec = net.mapLabels?.get(st.id);
+  return rec && rec.X !== undefined ? pdfWorld(rec.X, rec.Y) : null;
+}
+function onStroke(n) {
+  if (n.onStroke !== undefined) return n.onStroke;
+  n.onStroke = null;
+  const k = net.mapStrokes && strokeGroup(n.route);
+  if (!k) return null;
+  const dot = officialDot(n.st), tx = dot ? dot[0] : n.bx, tz = dot ? dot[1] : n.bz;
+  let best = null, bd = Infinity;
+  for (const pl of net.mapStrokes[k]) for (let i = 0; i + 3 < pl.length; i += 2) {
+    const ax = pl[i], az = pl[i + 1], dx = pl[i + 2] - ax, dz = pl[i + 3] - az, L = dx * dx + dz * dz || 1;
+    const u = Math.max(0, Math.min(1, ((tx - ax) * dx + (tz - az) * dz) / L)), x = ax + dx * u, z = az + dz * u;
+    const d = Math.hypot(x - tx, z - tz);
+    if (d < bd) { bd = d; best = [x, z]; }
+  }
+  // (only near: a dot the data puts far off, or a stroke of the colour elsewhere, is not used)
+  if (best && bd < 0.3 && Math.hypot(best[0] - n.bx, best[1] - n.bz) < 0.5) n.onStroke = best;
+  return n.onStroke;
+}
 function layoutStations() {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   // flat as printed (Simon, 2026-12-12: the ovals "are not flat"): the symbols are drawn in order
@@ -816,9 +849,11 @@ function layoutStations() {
   for (const n of nodeList) {
     // sit on the trunk's slot at the current line width, on top of whatever crosses there
     n.x = n.bx + n.sx * n.slot * off; n.z = n.bz + n.sz * n.slot * off;
+    n.hide = false;
     // a station the map draws right where two lines cross (B'way-Lafayette St on Broadway)
-    const at = AT_CROSSING[n.st.id];
-    if (at) {
+    const at = AT_CROSSING[n.st.id], os = onStroke(n);
+    if (os) { n.x = os[0]; n.z = os[1]; }
+    else if (at) {
       if (n.cross === undefined) {
         const k = trunkOf(n.route), ko = trunkOf(at);
         n.cross = crossings.filter((c) => (c.a === k && c.b === ko) || (c.a === ko && c.b === k))
@@ -898,6 +933,14 @@ function layoutStations() {
         for (const n of ms) ext = Math.max(ext, Math.hypot(n.x - cx, n.z - cz));
         const y = Math.max(...ms.map((n) => n.y));
         ms.forEach((n, i) => { n.x = cx; n.z = cz; n.y = y; n.white = true; n.big = i === 0 ? Math.max(1, (ext + r * 0.9) / (r * kExpress)) : 0; });
+      } else {
+        // black stops that would touch: ONE dot, where the map prints it (Queens Blvd's M·R stops,
+        // the 2·5 in the Bronx, Court Sq)
+        const dots = ms.map((n) => officialDot(n.st)).filter(Boolean);
+        const at = dots.length ? [dots.reduce((a, d) => a + d[0], 0) / dots.length, dots.reduce((a, d) => a + d[1], 0) / dots.length] : [cx, cz];
+        // on the nearest of the group's own strand places
+        const keep = ms.reduce((b, n) => (Math.hypot(n.x - at[0], n.z - at[1]) < Math.hypot(b.x - at[0], b.z - at[1]) ? n : b));
+        for (const n of ms) if (n !== keep) { n.hide = true; n.x = keep.x; n.z = keep.z; }
       }
       continue;
     }
@@ -918,7 +961,7 @@ function layoutStations() {
     const y = n.y;
     const dim = state.ada && n.st.ada === 0; // non-accessible: a small grey dot
     const big = n.big ?? 1;
-    const rad = dim ? r * 0.8 : r * (n.white ? kExpress * (big || 1) : kLocal * n.shrink);
+    const rad = n.hide ? 0 : dim ? r * 0.8 : r * (n.white ? kExpress * (big || 1) : kLocal * n.shrink);
     m.compose(p.set(n.x, y, n.z), q, s.set(rad, t, rad));
     nodeMesh.setMatrixAt(i, m);
     nodeMesh.setColorAt(i, dim ? _grey : _ink);
@@ -1450,7 +1493,7 @@ function updateTrains(dt) {
   // map symbols until a real train would be over ~70 px long on screen, then the 3D cars
   const tokens = 0.15 / (state.wpp || 1) < 70;
   // a little wider than the line, and never under 8 px
-  const tokW = Math.max(r * 2 * 1.55, state.wpp * 8);
+  const tokW = Math.max(r * 2 * 1.2, state.wpp * 5.5);
   for (const trip of state.trips.values()) {
     const pos = placeTrip(net, trip, now);
     if (!pos) continue;
@@ -1520,7 +1563,7 @@ function updateTrains(dt) {
         hh = Math.atan2(zf - zb, xf - xb);
       }
       const col = mineT ? GOLD : routeColor.get(trip.route) || _grey;
-      trainTokens.add(cx, v.y + trunkLift(cx, cz, trip.route), cz, hh, tokW * (sel ? 1.25 : 1), col, sel ? (mineT ? GOLD : col) : null);
+      trainTokens.add(cx, v.y + trunkLift(cx, cz, trip.route), cz, hh, tokW * (sel ? 1.25 : 1), col, sel ? (mineT ? GOLD : col) : null, trip.route);
       const hx = Math.cos(hh) * L / 2, hz = Math.sin(hh) * L / 2;
       drawnTrains.push({ id: trip.id, head: [cx + hx, v.y, cz + hz], tail: [cx - hx, v.y, cz - hz] });
       continue;

@@ -387,5 +387,7 @@ for x, y, ang, ln in pills:
     while a_ <= -math.pi / 2: a_ += math.pi
     pills_world.append([round(float(wx), 4), round(float(wz), 4), round(a_, 4), round(ln * abs(c), 4)])
 print('transfer ovals:', len(pills_world), file=sys.stderr)
-json.dump({'source': out['source'], 'layers': layers, 'places': places, 'pills': pills_world}, open(os.path.join(ROOT, 'public/data/mapground.json'), 'w'), separators=(',', ':'))
+json.dump({'source': out['source'], 'layers': layers, 'places': places, 'pills': pills_world,
+           # PDF point -> world km: w = c * ((X - pm0) + i(-Y - pm1)) + om (as to_world)
+           'pdf': [float(c.real), float(c.imag), float(pm[0]), float(pm[1]), float(om[0]), float(om[1])]}, open(os.path.join(ROOT, 'public/data/mapground.json'), 'w'), separators=(',', ':'))
 print('wrote public/data/mapground.json', os.path.getsize(os.path.join(ROOT, 'public/data/mapground.json')) // 1024, 'KB', file=sys.stderr)
