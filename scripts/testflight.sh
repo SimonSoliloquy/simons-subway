@@ -20,6 +20,15 @@ fi
 for k in NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription NSMotionUsageDescription ITSAppUsesNonExemptEncryption; do
   /usr/libexec/PlistBuddy -c "Print :$k" ios/App/App/Info.plist > /dev/null 2>&1 || { echo "refused: Info.plist lacks $k (ITMS-90683)" >&2; exit 2; }
 done
+# App Store Preflight checks (skill ~/.claude/skills/app-store-preflight-skills, run 2026-12-12):
+#   5.1.1 privacy manifest: the app and the widget use UserDefaults, so each ships PrivacyInfo.xcprivacy.
+#   5.1.1(i) privacy policy reachable in the app: the footer links to /privacy/.
+#   armv7 is a 32-bit requirement from the old Capacitor template; the app is arm64.
+for f in ios/App/App/PrivacyInfo.xcprivacy ios/App/SubwayWidgets/PrivacyInfo.xcprivacy; do
+  plutil -lint "$f" > /dev/null 2>&1 || { echo "refused: $f missing or broken (privacy manifest, guideline 5.1.1)" >&2; exit 2; }
+done
+grep -q 'simons-subway/privacy/' index.html || { echo "refused: no in-app Privacy link (guideline 5.1.1(i))" >&2; exit 2; }
+if grep -q '<string>armv7</string>' ios/App/App/Info.plist; then echo "refused: Info.plist still requires armv7" >&2; exit 2; fi
 BUILD=$(grep -m1 'CURRENT_PROJECT_VERSION = ' ios/App/App.xcodeproj/project.pbxproj | tr -dc 0-9)
 ARCHIVE="release/apple/SimonsSubway-1.0-$BUILD.xcarchive"
 PATH="/usr/local/bin:$PATH" npm run build:app > release/apple/web-build.log 2>&1

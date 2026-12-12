@@ -22,6 +22,8 @@
 		718EEDD8DFFBE32B6CAD4B31 /* SubwayWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E6C90024879D042812355F /* SubwayWidgetsBundle.swift */; };
 		7F24CC5966E20AB6F2E5EB19 /* SubwayShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06708DA5BA55AE8AA31D5E21 /* SubwayShared.swift */; };
 		7FBF6384B31B2C25B7F9D745 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9946ABF3873B42F37B7612E7 /* Foundation.framework */; };
+		888CDB88A28F41316E37F9D5 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1FE2E585EB7DDA6500C294E4 /* PrivacyInfo.xcprivacy */; };
+		932DC01A4FCFFB8B9A9F3A5D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0D4684EB86C18B38C471FBD8 /* PrivacyInfo.xcprivacy */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		E7BFEA0E24711A5A6BC14D0B /* SubwayShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06708DA5BA55AE8AA31D5E21 /* SubwayShared.swift */; };
 		EAF2F41ABB84EC5377868BE3 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F013E1DBD0ED6A5B259972 /* MainViewController.swift */; };
@@ -56,6 +58,8 @@
 		02E6C90024879D042812355F /* SubwayWidgetsBundle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SubwayWidgetsBundle.swift; sourceTree = "<group>"; };
 		06708DA5BA55AE8AA31D5E21 /* SubwayShared.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SubwayShared.swift; sourceTree = "<group>"; };
 		0BCA7D53894B4BCE7336B0F2 /* StationWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StationWidget.swift; sourceTree = "<group>"; };
+		0D4684EB86C18B38C471FBD8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		1FE2E585EB7DDA6500C294E4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		20F013E1DBD0ED6A5B259972 /* MainViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		2FC43764E0C8097F0648DC5F /* SubwayIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SubwayIntents.swift; sourceTree = "<group>"; };
@@ -106,6 +110,7 @@
 				F5CF9BC5BF4D20E3ED7E3CD0 /* RideLiveActivity.swift */,
 				91E07B5907DD09D608F670A9 /* Info.plist */,
 				4B370EEADAD9EEDC1E6EE685 /* SubwayWidgets.entitlements */,
+				1FE2E585EB7DDA6500C294E4 /* PrivacyInfo.xcprivacy */,
 			);
 			name = SubwayWidgets;
 			path = SubwayWidgets;
@@ -165,6 +170,7 @@
 				20F013E1DBD0ED6A5B259972 /* MainViewController.swift */,
 				2FC43764E0C8097F0648DC5F /* SubwayIntents.swift */,
 				593A53A1DF89B6EF6AF6AD30 /* App.entitlements */,
+				0D4684EB86C18B38C471FBD8 /* PrivacyInfo.xcprivacy */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -262,6 +268,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				888CDB88A28F41316E37F9D5 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -275,6 +282,7 @@
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
+				932DC01A4FCFFB8B9A9F3A5D /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
