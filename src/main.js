@@ -566,50 +566,66 @@ function buildLines() {
   buildLineSet(net.nightLines || {}, 'night');
   buildMapStrands();
 }
-// The official map draws every strand of a bundle, express ones too (the B·D's second strand to
-// Fordham Rd, the 7 express, the 6 express in the Bronx, Queens Blvd's four stripes). Strokes of the
-// map no route pattern runs on are drawn on the day map in their colour, as printed.
+// The day map is drawn from the official map's own strokes, exactly as printed: every strand of a
+// bundle, express strands, curves and junctions (round 13: route lines drawn beside the printed
+// stroke made lenses, dashes and stubs). Kept: strokes that run along a route of their colour
+// (within 0.25 km; the legend's samples and PATH do not). Route track with no printed stroke of its
+// colour nearby stays drawn from the route. Trains still run on their routes' track.
 const STROKE_ROUTE = { 123: '1', 456: '4', 7: '7', ACE: 'A', BDFM: 'B', NQRW: 'N', JZ: 'J', L: 'L', G: 'G', S: 'GS' };
 function buildMapStrands() {
   if (!net.mapStrokes) return;
-  // where the day lines already run: a coarse grid of their points
-  const CELL = 0.05, cov = new Set(), key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
-  for (const [, parts] of routeOffsetLines.day) for (const { flat } of parts) {
+  const CELL = 0.05, gkey = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+  const fill = (set, flat) => {
     for (let i = 0; i + 3 < flat.length; i += 2) {
       const dx = flat[i + 2] - flat[i], dz = flat[i + 3] - flat[i + 1], n = Math.ceil(Math.hypot(dx, dz) / (CELL / 2));
-      for (let k = 0; k <= n; k++) cov.add(key(flat[i] + (dx * k) / n, flat[i + 1] + (dz * k) / n));
+      for (let k = 0; k <= n; k++) set.add(gkey(flat[i] + (dx * k) / n, flat[i + 1] + (dz * k) / n));
+    }
+  };
+  const near = (set, x, z, R) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) if (set.has(`${cx + a},${cz + b}`)) return true; return false; };
+  const groupOf = (route) => Object.keys(STROKE_ROUTE).find((k) => (k === 'S' ? ['GS', 'FS', 'H'].includes(route) : k.includes(route.replace(/X$/, '')[0])));
+  // each colour's route track, and each colour's printed strokes
+  const routeCov = new Map(), strokeCov = new Map();
+  for (const [route, parts] of routeOffsetLines.day) {
+    const k = groupOf(route); if (!k) continue;
+    if (!routeCov.has(k)) routeCov.set(k, new Set());
+    for (const { flat } of parts) fill(routeCov.get(k), flat);
+  }
+  for (const [k, strokes] of Object.entries(net.mapStrokes)) { strokeCov.set(k, new Set()); for (const pl of strokes) fill(strokeCov.get(k), pl); }
+  const tube = (run, route) => {
+    const flat = new Float32Array(run.flat()), cum = new Float32Array(run.length);
+    for (let i = 1; i < run.length; i++) cum[i] = cum[i - 1] + Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]);
+    return cum[cum.length - 1] > 0.15 ? trunkTube({ pts: flat, cum }, 0, run.length - 1, 1, route) : null;
+  };
+  const dense = (pl) => {
+    const pts = [];
+    for (let i = 0; i + 3 < pl.length; i += 2) {
+      const dx = pl[i + 2] - pl[i], dz = pl[i + 3] - pl[i + 1], n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.04));
+      for (let j = 0; j < n; j++) pts.push([pl[i] + (dx * j) / n, pl[i + 1] + (dz * j) / n]);
+    }
+    pts.push([pl[pl.length - 2], pl[pl.length - 1]]);
+    return pts;
+  };
+  const runs = (pts, keep) => { const out = []; let run = []; for (const p of pts) { if (keep(p)) run.push(p); else { if (run.length > 3) out.push(run); run = []; } } if (run.length > 3) out.push(run); return out; };
+  const added = new Map(); // route -> meshes from the printed strokes and leftovers
+  const add = (route, geo) => { if (!geo) return; if (!added.has(route)) added.set(route, []); added.get(route).push(geo); };
+  for (const [k, strokes] of Object.entries(net.mapStrokes)) {
+    const route = STROKE_ROUTE[k], cov = routeCov.get(k);
+    if (!cov || !routeMats.get(route)) continue;
+    for (const pl of strokes) for (const run of runs(dense(pl), ([x, z]) => near(cov, x, z, 9))) add(route, tube(run, route));
+  }
+  // route track no printed stroke of its colour covers (within 0.15 km) stays, from the route
+  for (const [route, parts] of routeOffsetLines.day) {
+    const k = groupOf(route), sc = strokeCov.get(k);
+    if (!k || !sc) continue;
+    for (const { flat } of parts) {
+      const pts = []; for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
+      for (const run of runs(pts, ([x, z]) => !near(sc, x, z, 3))) add(route, tube(run, route));
     }
   }
-  const near = ([x, z]) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) if (cov.has(`${cx + a},${cz + b}`)) return true; return false; };
-  const covered = (x, z) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (cov.has(`${cx + a},${cz + b}`)) return true; return false; };
-  for (const [k, strokes] of Object.entries(net.mapStrokes)) {
-    const route = STROKE_ROUTE[k], group = lineSets.day.get(route), mat = routeMats.get(route);
-    if (!group || !mat) continue;
-    for (const pl of strokes) {
-      // densify, then keep the runs (over 0.25 km) that no day line covers
-      const pts = [];
-      for (let i = 0; i + 3 < pl.length; i += 2) {
-        const dx = pl[i + 2] - pl[i], dz = pl[i + 3] - pl[i + 1], n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.04));
-        for (let j = 0; j < n; j++) pts.push([pl[i] + (dx * j) / n, pl[i + 1] + (dz * j) / n]);
-      }
-      pts.push([pl[pl.length - 2], pl[pl.length - 1]]);
-      let run = [];
-      const flush = () => {
-        if (run.length > 6) {
-          const flat = new Float32Array(run.flat()), cum = new Float32Array(run.length);
-          for (let i = 1; i < run.length; i++) cum[i] = cum[i - 1] + Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]);
-          // a strand of the network leaves it and joins it again (express strands, second strands);
-          // strokes that touch it at most once are the legend's samples, PATH and the like
-          if (cum[cum.length - 1] > 0.25 && near(run[0]) && near(run[run.length - 1])) {
-            const geo = trunkTube({ pts: flat, cum }, 0, run.length - 1, 1, route);
-            if (geo) group.add(new THREE.Mesh(geo, mat));
-          }
-        }
-        run = [];
-      };
-      for (const p of pts) { if (covered(p[0], p[1])) { if (run.length) { run.push(p); flush(); } } else run.push(p); }
-      flush();
-    }
+  // the day groups now hold these instead of the routes' own track
+  for (const [route, group] of lineSets.day) {
+    for (const m of [...group.children]) { group.remove(m); m.geometry.dispose(); }
+    for (const geo of added.get(route) || []) group.add(new THREE.Mesh(geo, routeMats.get(route)));
   }
 }
 
@@ -1557,7 +1573,8 @@ function updatePath() {
 // ---------- focus / dimming ----------
 function applyFocus() {
   for (const [route, mat] of routeMats) {
-    const on = !state.focusRoute || route === state.focusRoute;
+    // (the day map's printed strokes are shared by a colour's routes: a route lights its colour)
+    const on = !state.focusRoute || route === state.focusRoute || (net.mapStrokes && trunkOf(route) === trunkOf(state.focusRoute));
     mat.opacity = on ? 1 : 0.18;
     mat.depthWrite = on;
   }
