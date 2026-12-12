@@ -153,6 +153,12 @@ h3 { margin: 0; font-size: 16px; }
 /* accessible-stations map: accessible station names boxed, as on the MTA map */
 .label.acc { background: #fff; border: 1px solid #111; padding: 1px 4px; text-shadow: none; display: flex; align-items: center; gap: 3px; }
 .label .isa { width: 12px; height: 12px; }
+/* the map's place names: neighbourhoods in blue bold condensed capitals, parks in serif capitals,
+   water in blue serif italic */
+.label.place { text-align: center; line-height: 1.05; text-shadow: none; pointer-events: none; transform-origin: 50% 50%; }
+.label.place.hood { font-size: 10px; font-weight: 700; color: #3d86c6; font-stretch: condensed; letter-spacing: .02em; }
+.label.place.park { font-size: 10px; font-family: "Times New Roman", Times, serif; color: #58784a; }
+.label.place.water { font-size: 14px; font-family: "Times New Roman", Times, serif; font-style: italic; color: #4a7fbd; }
 .label.borough {
   font-size: 26px; font-weight: 700; color: #939597; text-shadow: none; letter-spacing: -0.01em;
 }

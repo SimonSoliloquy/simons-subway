@@ -211,3 +211,180 @@ rings_world = [[round(float(v), 4) for v in to_world(np.array([[x, y]]))[0]] + [
 print('rings:', len(rings_world), [(round(x), round(y), round(r, 1)) for x, y, r in rings], file=sys.stderr)
 json.dump({'source': out['source'], 'lines': lines_world, 'rings': rings_world}, open(os.path.join(ROOT, 'public/data/maplines.json'), 'w'), separators=(',', ':'))
 print('wrote public/data/maplines.json', file=sys.stderr)
+
+# ---------- the map's own ground and place names, in world km ----------
+# Land, water, parks and airports exactly as the official map paints them (its fills, in paint
+# order), and its borough, neighbourhood, water and park names, so the app's background is the
+# printed map's and not the real coastline bent to fit (Simon, 2026-12-12: "the coastline of
+# Manhattan looks completely weird ... the whole point was to match the official documents").
+from shapely.geometry import Polygon, MultiPolygon, box as sbox
+from shapely.ops import unary_union
+from shapely.validation import make_valid
+GROUND = {  # fill colour on the map -> layer
+    (0.984, 0.938, 0.884): 'land', (0.988, 0.941, 0.873): 'land',
+    (0.912, 0.945, 0.796): 'park', (0.864, 0.897, 0.758): 'park',
+    (0.77, 0.842, 0.937): 'water', (0.834, 0.883, 0.954): 'water', (0.731, 0.801, 0.891): 'water',
+    (0.906, 0.857, 0.748): 'airport',
+}
+PAGE = sbox(0, 0, 1440.77, 1741.93)
+# boxes that are not the map: the Staten Island inset (bottom left) and the legend (top right)
+NOT_MAP = [sbox(0, 0, 372, 396)]
+ctm = [1, 0, 0, 1, 0, 0]; stack = []; fill = None; fcs = None; path = []; cur = []
+fills = []; pills = []
+for ops, op in ContentStream(page.get_contents(), reader).operations:
+    op = op.decode() if isinstance(op, bytes) else op
+    if op == 'q': stack.append((ctm[:], fill, fcs))
+    elif op == 'Q': ctm, fill, fcs = stack.pop()
+    elif op == 'cm': ctm = mul([float(x) for x in ops], ctm)
+    elif op == 'rg': fill = tuple(round(float(x), 3) for x in ops)
+    elif op == 'cs': fcs = str(ops[0])
+    elif op in ('sc', 'scn'): fill = tuple(round(float(x), 3) for x in ops if num(x))
+    elif op == 'm':
+        if cur: path.append(cur)
+        cur = [tp(float(ops[0]), float(ops[1]))]
+    elif op == 'l': cur.append(tp(float(ops[0]), float(ops[1])))
+    elif op == 'c':
+        v = [float(x) for x in ops]; p0 = cur[-1]; p1 = tp(v[0], v[1]); p2 = tp(v[2], v[3]); p3 = tp(v[4], v[5])
+        for k in range(1, 7):
+            t = k / 6; u = 1 - t
+            cur.append((u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0], u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]))
+    elif op in ('v', 'y'):
+        v = [float(x) for x in ops]; cur.append(tp(v[-2], v[-1]))
+    elif op == 're':
+        x, y, w_, h_ = [float(v) for v in ops]
+        if cur: path.append(cur)
+        cur = []; path.append([tp(x, y), tp(x + w_, y), tp(x + w_, y + h_), tp(x, y + h_)])
+    elif op in ('f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'S', 's', 'n'):
+        if cur: path.append(cur)
+        kind = GROUND.get(fill) if op not in ('S', 's', 'n') else None
+        # the map's white transfer ovals: small white fills, clearly longer than wide
+        if op not in ('S', 's', 'n') and fill in ((1.0, 1.0, 1.0), (0.137, 0.123, 0.126), (0.137, 0.122, 0.125)) and len(path) == 1 and len(path[0]) >= 6:
+            P_ = np.array(path[0]); c0 = P_.mean(0); ev, evec = np.linalg.eigh(np.cov((P_ - c0).T))
+            ax_ = evec[:, 1]; proj = (P_ - c0) @ ax_; width = np.ptp((P_ - c0) @ evec[:, 0]); length = np.ptp(proj)
+            if 2.5 < width < 9 and length > 1.35 * width and length < 60:
+                pills.append((float(c0[0]), float(c0[1]), float(math.atan2(ax_[1], ax_[0])), float(length - width)))
+        if kind and path:
+            # even-odd of the subpaths: islands and lakes come out as holes
+            geom = None
+            for pl in path:
+                if len(pl) < 3: continue
+                g = make_valid(Polygon(pl))
+                geom = g if geom is None else geom.symmetric_difference(g)
+            if geom is not None and not geom.is_empty:
+                geom = geom.intersection(PAGE) if kind != 'water' or geom.area < 2e6 else geom
+                for nm in NOT_MAP: geom = geom.difference(nm)
+                if geom.area > 0.5: fills.append((kind, geom))
+        path = []; cur = []
+# the page ends at the top of the Bronx and at the city's edges east and west: land that runs off the
+# page carries on outward (Westchester, New Jersey, Nassau), so the map has no straight cut edge
+W_, H_ = 1440.77, 1741.93; FAR = 900
+EDGES = [  # strip along the edge, then the box beyond it for a part spanning (lo, hi)
+    (sbox(0, H_ - 1, W_, H_), lambda b: sbox(b[0], H_ - 0.5, b[2], H_ + FAR)),
+    (sbox(W_ - 1, 0, W_, H_), lambda b: sbox(W_ - 0.5, b[1], W_ + FAR, b[3])),
+    (sbox(0, 0, 1, H_), lambda b: sbox(-FAR, b[1], 0.5, b[3])),
+]
+for i, (kind, geom) in enumerate(fills):
+    if kind != 'land': continue
+    ext = []
+    for strip, beyond in EDGES:
+        cut = geom.intersection(strip)
+        for g in getattr(cut, 'geoms', [cut]):
+            if not g.is_empty and g.area > 0.2: ext.append(beyond(g.bounds))
+    if ext: fills[i] = (kind, unary_union([geom] + ext))
+# the corners beyond the page: land where both edges beside them run off the page as land
+land_all = unary_union([g for k, g in fills if k == 'land'])
+for corner, box_ in (((1, H_ - 1), sbox(-FAR, H_ - 0.5, 0.5, H_ + FAR)), ((W_ - 1, H_ - 1), sbox(W_ - 0.5, H_ - 0.5, W_ + FAR, H_ + FAR))):
+    from shapely.geometry import Point
+    if land_all.contains(Point(*corner)): fills.append(('land', box_))
+layers = []
+# cut into tiles: the app's polygon filler (earcut) drops pieces of huge, many-holed shapes
+TILE = 60
+def tiles(geom):
+    x0, y0, x1, y1 = geom.bounds
+    if (x1 - x0) < TILE * 1.5 and (y1 - y0) < TILE * 1.5: return [geom]
+    out_ = []
+    for tx in np.arange(math.floor(x0 / TILE) * TILE, x1, TILE):
+        for ty in np.arange(math.floor(y0 / TILE) * TILE, y1, TILE):
+            part = geom.intersection(sbox(tx, ty, tx + TILE, ty + TILE))
+            if not part.is_empty: out_.append(part)
+    return out_
+for kind, geom in fills:
+    if kind == 'water' and geom.area > 2e6: continue  # the page's own water background: the app's sky colour is that already
+    geom = make_valid(geom.simplify(0.15))
+    polys = [g for t_ in tiles(geom) for g in getattr(t_, 'geoms', [t_]) if isinstance(g, Polygon) and g.area > 0.3]
+    if not polys: continue
+    rings_out = []
+    for pg_ in polys:
+        rr = [to_world(np.array(pg_.exterior.coords)[:-1])] + [to_world(np.array(h.coords)[:-1]) for h in pg_.interiors if Polygon(h).area > 0.5]
+        rings_out.append([[round(float(v), 4) for v in r.reshape(-1)] for r in rr])
+    if layers and layers[-1]['kind'] == kind: layers[-1]['polys'] += rings_out
+    else: layers.append({'kind': kind, 'polys': rings_out})
+print('ground layers:', [(l['kind'], len(l['polys'])) for l in layers], file=sys.stderr)
+
+# place names, by the map's type style
+import collections
+runs = []
+def visit(text, cm_, tm_, fd, fs):
+    if not text.strip(): return
+    m_ = mul(tm_, cm_)
+    font = str((fd or {}).get('/BaseFont', '')) if fd else ''
+    runs.append(dict(t=text, x=m_[4], y=m_[5], s=fs * math.hypot(m_[2], m_[3]), a=math.degrees(math.atan2(m_[1], m_[0])), f=font))
+page.extract_text(visitor_text=visit)
+def kind_of(r):
+    f, s = r['f'], r['s']
+    if f.endswith('HelveticaLTPro-Bold') and abs(s - 24) < 0.5: return 'borough'
+    if 'TimesNewRomanPS-ItalicMT' in f and s > 9: return 'water'
+    if f.endswith('HelveticaLTPro-BoldCond') and abs(s - 5.93) < 0.2: return 'hood'
+    # (the blue italic names in HelveticaLTPro-CondensedObl are LIRR, Metro-North and PATH stations)
+    if f.endswith('TimesNewRomanPSMT') and abs(s - 6.18) < 0.2: return 'park'
+    return None
+# a name set on several lines comes as one run per line: join runs of one style that follow on
+blocks = []
+for r in runs:
+    k = kind_of(r)
+    if not k or any(nm.contains(Polygon([(r['x'], r['y']), (r['x'] + 1, r['y']), (r['x'], r['y'] + 1)])) for nm in NOT_MAP): continue
+    t = r['t'].replace('\n', '').strip()
+    if not t: continue
+    b = blocks[-1] if blocks else None
+    if b and b['kind'] == k and abs(b['a'] - r['a']) < 2 and b['open'] and abs(b['s'] - r['s']) < 0.2 \
+            and 0.6 * r['s'] < math.hypot(r['x'] - b['x'][-1], r['y'] - b['y'][-1]) < 2.2 * r['s'] and r['y'] < b['y'][-1]:
+        b['lines'].append(t); b['x'].append(r['x']); b['y'].append(r['y'])
+    elif b and k == 'water' and b['kind'] == k and abs(b['a'] - r['a']) < 2 and math.hypot(r['x'] - b['x'][-1], r['y'] - b['y'][-1]) < 0.7 * r['s'] * (len(b['lines'][-1]) + 1):
+        b['lines'][-1] += t; b['x'][-1] = b['x'][-1]  # a letter-spaced name ("East Ri v e r") comes in pieces
+    else:
+        blocks.append({'kind': k, 'lines': [t], 'x': [r['x']], 'y': [r['y']], 's': r['s'], 'a': r['a'], 'open': True})
+    blocks[-1]['open'] = r['t'].endswith('\n') or k in ('hood', 'park', 'water')
+# the legend has no map names; keep blocks whose first point is on land or water of the map
+places = []
+def tidy(line):
+    # letter-spaced type ("East Ri v e r") and a name the PDF runs twice ("HARLEMHARLEM")
+    out_ = []
+    for tok in line.split(' '):
+        if out_ and len(tok) == 1 and tok.isalpha() and tok.islower(): out_[-1] += tok
+        elif tok: out_.append(tok)
+    line = ' '.join(out_)
+    h = len(line) // 2
+    return line[:h] if len(line) % 2 == 0 and line[:h] == line[h:] else line
+for b in blocks:
+    b['lines'] = [tidy(l) for l in b['lines']]
+    s_ = b['s']; ang = math.radians(b['a'])
+    # the middle of the block: each line about 0.5 em per letter wide (condensed caps a little less)
+    em = 0.5 if b['kind'] != 'hood' else 0.45
+    cx = sum(x + math.cos(ang) * em * s_ * len(t) / 2 for x, t in zip(b['x'], b['lines'])) / len(b['lines'])
+    cy = sum(y + math.sin(ang) * em * s_ * len(t) / 2 + s_ * 0.35 for y, t in zip(b['y'], b['lines'])) / len(b['lines'])
+    p = to_world(np.array([[cx, cy]]))[0]
+    places.append({'kind': b['kind'], 'lines': [l.replace('  ', ' ') for l in b['lines']], 'pos': [round(float(p[0]), 4), round(float(p[1]), 4)],
+                   'pt': round(s_, 2), 'angle': round(b['a'], 1)})
+print('place names:', collections.Counter(p['kind'] for p in places), file=sys.stderr)
+# ovals in world km: centre, angle (world: z down, so the PDF angle turns the other way), length end to end of the round ends' centres
+pills_world = []
+for x, y, ang, ln in pills:
+    if any(nm.contains(Polygon([(x, y), (x + 0.1, y), (x, y + 0.1)])) for nm in NOT_MAP): continue
+    wx, wz = to_world(np.array([[x, y]]))[0]
+    a_ = -ang
+    while a_ > math.pi / 2: a_ -= math.pi
+    while a_ <= -math.pi / 2: a_ += math.pi
+    pills_world.append([round(float(wx), 4), round(float(wz), 4), round(a_, 4), round(ln * abs(c), 4)])
+print('transfer ovals:', len(pills_world), file=sys.stderr)
+json.dump({'source': out['source'], 'layers': layers, 'places': places, 'pills': pills_world}, open(os.path.join(ROOT, 'public/data/mapground.json'), 'w'), separators=(',', ':'))
+print('wrote public/data/mapground.json', os.path.getsize(os.path.join(ROOT, 'public/data/mapground.json')) // 1024, 'KB', file=sys.stderr)

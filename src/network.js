@@ -500,13 +500,15 @@ function snapOnto(pts, i0, i1, target, pats) {
 
 export async function loadNetwork() {
   const base = import.meta.env?.BASE_URL ?? '/';
-  const [net, ground, mapLabels, warpData, mapLines] = await Promise.all([
+  const [net, ground, mapLabels, warpData, mapLines, mapGround] = await Promise.all([
     fetch(base + 'data/subway.json').then((r) => r.json()),
     fetch(base + 'data/ground.json').then((r) => r.json()),
     // station symbols and name placement copied from the MTA's official map (scripts/build_map_labels.py)
     fetch(base + 'data/maplabels.json').then((r) => r.json()).catch(() => null),
     fetch(base + 'data/warp.json').then((r) => r.json()).catch(() => null),
     fetch(base + 'data/maplines.json').then((r) => r.json()).catch(() => null),
+    // the official map's own land, water, parks and place names, already in world km (scripts/build_warp.py)
+    fetch(base + 'data/mapground.json').then((r) => r.json()).catch(() => null),
   ]);
   setWarp(warpData);
   if (WARP) {
@@ -619,6 +621,7 @@ export async function loadNetwork() {
     origin: net.origin, routes: net.routes, lines: net.lines, nightLines: net.nightLines || {},
     elevators: net.elevators || {}, meta: net.meta || {},
     stations, complexes, shapes, patterns, byRoute, ground, stationXY, complexOf, mapLabels: net.mapLabels, mapLines: snapped,
+    mapGround: WARP && snapped ? mapGround : null,
   };
 }
 

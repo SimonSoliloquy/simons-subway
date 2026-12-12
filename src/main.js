@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_MAG } from './network.js';
-import { TrainRenderer, consistOf } from './trains.js';
+import { TrainRenderer, TokenRenderer, TOKEN_ASPECT, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
 import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
 import { planLiveGap } from './feed-bundle.js';
@@ -35,7 +35,7 @@ const laneOf = (r) => lane.get(r) || { slot: 0, off: 0 };
 // Everything that carries one of these colours is drawn unlit so it renders at exactly that value.
 const C = { ink: 0x000000, grey: 0x939597, white: 0xffffff, adaBlue: 0x155e9b, warn: 0xf3d255 };
 const PALETTE = {
-  day: { water: 0xc8d6ed, land: 0xf9f0e3, park: 0xeaf1cf, airport: 0xe5dbc2 },
+  day: { water: 0xc4d7ef, land: 0xfbefe1, park: 0xe8f1cb, airport: 0xe7dabf }, // the official map's fills
   night: { water: 0x8196ad, land: 0xdce3e7, park: 0xc7d6cc, airport: 0xc7b291 },
 };
 // Flat route colours as rendered from the MTA geographic map PDFs (April 2026, standard and late night).
@@ -474,6 +474,25 @@ function buildGround() {
   water.position.y = -0.01;
   water.renderOrder = -10;
   scene.add(water);
+  if (net.mapGround) {
+    // the official map's own ground, layer by layer in the order it paints them (water, land, parks,
+    // lakes and rivers on land, airports), so the coastline is the printed map's
+    const groups = new Map();
+    net.mapGround.layers.forEach((l, i) => {
+      const key = l.kind === 'land' ? 'land' : l.kind === 'park' ? 'park' : l.kind === 'airport' ? 'airport' : 'water';
+      const geos = l.polys.map((rings) => {
+        const shape = new THREE.Shape(toV(rings[0]));
+        for (const h of rings.slice(1)) shape.holes.push(new THREE.Path(toV(h)));
+        return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+      });
+      if (!groundMats[key]) groundMats[key] = new THREE.MeshBasicMaterial({ color: PALETTE.day[key], fog: true, depthTest: false, depthWrite: false });
+      const mesh = new THREE.Mesh(mergeGeometries(geos), groundMats[key]);
+      mesh.renderOrder = i - 10;
+      scene.add(mesh);
+      groups.set(i, mesh);
+    });
+    return;
+  }
   layer(net.ground.land, 'land', 0, 1);
   layer(net.ground.parks, 'park', 0.002, 2);
   layer(net.ground.airports, 'airport', 0.002, 2);
@@ -706,9 +725,21 @@ function stationTop(st) {
 const _ink = new THREE.Color(C.ink), _grey = new THREE.Color(C.grey);
 // stations the official map draws on the crossing of their line with another (station id -> a route of the other line)
 const AT_CROSSING = { D21: 'R' };
+// the official map's transfer ovals (centre x, z, angle, length; scripts/build_warp.py): the one within
+// 0.6 km of a group of symbols, if any
+function officialPill(x, z) {
+  let best = null, bd = 0.6;
+  for (const pl of net.mapGround?.pills || []) {
+    const d = Math.hypot(pl[0] - x, pl[1] - z);
+    if (d < bd) { bd = d; best = pl; }
+  }
+  return best;
+}
 function layoutStations() {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  const r = tubeRadius.value, top = r * 1.12, t = r * 0.25;
+  // flat as printed (Simon, 2026-12-12: the ovals "are not flat"): the symbols are drawn in order
+  // over everything, so they need no thickness of their own
+  const r = tubeRadius.value, top = r * 1.12, t = r * 0.02;
   let w = 0;
   // bold symbols when zoomed in; zoomed out, where the map puts stations only a few pixels apart,
   // a local stop shrinks to a small dot inside the line (Simon, 2026-12-12: "huge and ugly black
@@ -793,7 +824,10 @@ function layoutStations() {
     let vx = 0, vz = 0;
     for (const n of ms) { const sg = Math.sign(n.sx * ms[0].sx + n.sz * ms[0].sz) || 1; vx += n.sx * sg; vz += n.sz * sg; }
     let th;
-    if (Math.hypot(vx, vz) / ms.length > 0.85) th = Math.atan2(vz, vx);
+    // the official map's own oval here, when it has one: its angle exactly
+    const pill = officialPill(cx, cz);
+    if (pill) th = pill[2];
+    else if (Math.hypot(vx, vz) / ms.length > 0.85) th = Math.atan2(vz, vx);
     else th = Math.round((0.5 * Math.atan2(2 * sxz, sxx - szz)) / (Math.PI / 4)) * (Math.PI / 4);
     const ux = Math.cos(th), uz = Math.sin(th);
     let t0 = Infinity, t1 = -Infinity;
@@ -895,13 +929,16 @@ function buildLabels() {
   const host = $('#labels');
   const add = (item) => {
     const el = document.createElement('div');
-    el.className = item.borough ? 'label borough' : 'label';
+    el.className = item.borough ? 'label borough' : item.place ? 'label place ' + item.place.kind : 'label';
     if (item.borough) el.textContent = item.borough.name;
+    if (item.place) { el.innerHTML = item.place.lines.map(esc).join('<br>'); el.style.fontSize = item.px + 'px'; }
     el.style.display = 'none';
     host.appendChild(el);
     labelEls.push({ el, shown: false, ...item });
   };
-  for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
+  if (net.mapGround) {
+    for (const p of net.mapGround.places) if (p.kind === 'borough') add({ borough: { name: p.lines.join(' '), pos: p.pos } });
+  } else for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
   // One label per station complex (Union Sq's three platforms would otherwise be labelled three
   // times), for every station. Major stations show from further out; the rest appear as you
   // zoom in. Busier stations are placed first and a label that would overlap one already
@@ -949,6 +986,14 @@ function buildLabels() {
     ctx.font = `700 10px ${FONT}`;
     add({ ...item, w: Math.max(nw, ctx.measureText(labelRoutes(item.st)).width + 14) + 4, h: item.lines.length * 13 + 12 });
   }
+  // the official map's neighbourhood, water and park names, after the station names so a station's
+  // name always wins the space (the map's type sizes: 12 px for its 6.9 pt station names)
+  for (const p of net.mapGround?.places || []) {
+    if (p.kind === 'borough') continue;
+    const px = PLACE_PX[p.kind](p.pt);
+    ctx.font = `${p.kind === 'hood' ? 700 : 400} ${px}px ${FONT}`;
+    add({ place: p, px, w: Math.max(...p.lines.map((t) => ctx.measureText(t).width)) + 2, h: p.lines.length * px * 1.05 + 2 });
+  }
   applyLabelModes();
 }
 const adaOf = (st) => st.ada || 0;
@@ -966,6 +1011,32 @@ function applyLabelModes() {
     l.el.innerHTML = `<span class="nm">${l.lines.map((t) => esc(t.replace(/-/g, '–'))).join('<br>')}</span><span class="rt">${esc(labelRoutes(l.st))}${a ? ' ' + isa(a) : ''}</span>`;
     l.el.classList.toggle('dim', (state.ada && !a) || !routesOf(l.st).length);
   }
+}
+// the map's place names: px size from the map's points (station names 6.9 pt = 12 px), and how far
+// out each kind shows (km per pixel): water names from city scale, neighbourhoods and parks closer in
+const PLACE_PX = { hood: (pt) => Math.round(pt * 1.75), park: (pt) => Math.round(pt * 1.6), water: (pt) => Math.min(17, Math.round(pt * 1.2)) };
+const PLACE_WPP = { water: 0.13, hood: 0.055, park: 0.035 };
+const _pa = new THREE.Vector3();
+function placeLabel(l) {
+  const p = l.place;
+  if (state.wpp > PLACE_WPP[p.kind]) { showLabel(l, false); return; }
+  _v.set(p.pos[0], 0, p.pos[1]);
+  const a = (p.angle * Math.PI) / 180;
+  _pa.set(p.pos[0] + Math.cos(a) * 0.3, 0, p.pos[1] - Math.sin(a) * 0.3);
+  _v.project(camera); _pa.project(camera);
+  if (_v.z > 1 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { showLabel(l, false); return; }
+  const sx = ((_v.x + 1) / 2) * innerWidth, sy = ((1 - _v.y) / 2) * innerHeight;
+  let ang = Math.atan2(((_v.y - _pa.y) / 2) * innerHeight, ((_pa.x - _v.x) / 2) * innerWidth);
+  if (ang > Math.PI / 2) ang -= Math.PI; else if (ang < -Math.PI / 2) ang += Math.PI; // never upside down
+  // its box on screen (turned names: the box they sweep), clear of station names and symbols
+  const c = Math.abs(Math.cos(ang)), si = Math.abs(Math.sin(ang));
+  const w = l.w * c + l.h * si, h = l.w * si + l.h * c;
+  const x0 = sx - w / 2, y0 = sy - h / 2, x1 = x0 + w, y1 = y0 + h;
+  if (placedLabels.some((r) => x0 < r[2] && x1 > r[0] && y0 < r[3] && y1 > r[1])) { showLabel(l, false); return; }
+  for (const [dx, dy] of dotScreen) if (dx > x0 - 3 && dx < x1 + 3 && dy > y0 - 3 && dy < y1 + 3) { showLabel(l, false); return; }
+  placedLabels.push([x0, y0, x1, y1]);
+  showLabel(l, true);
+  l.el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -50%) rotate(${ang.toFixed(3)}rad)`;
 }
 const _v = new THREE.Vector3();
 function showLabel(l, on) {
@@ -992,13 +1063,16 @@ function updateLabels() {
   for (const l of labelEls) {
     const { el, st, borough } = l;
     if (!show) { showLabel(l, false); continue; }
+    if (l.place) { placeLabel(l); continue; }
     if (borough) _v.set(borough.pos[0], 0, borough.pos[1]);
     else _v.set(st.x, (st.members ? complexTop(st) : stationTop(st)) + 0.08, st.z);
     const dist = _v.distanceTo(camera.position);
     _v.project(camera);
     // how far out a label shows: major stations (and accessible ones on the accessible map) from
     // 22 km, every other station from 10 km
-    const range = l.major || (state.ada && st && adaOf(st)) ? 22 : 14;
+    // (any station name shows wherever it has room, as on the printed map; busier stations claim
+    // the room first. Simon, 2026-12-12: "why would there not be any place names?")
+    const range = Infinity;
     // names are full strength or not shown: never half faded (Simon: no greying out)
     const alpha = borough ? Math.min(1, Math.max(0, (dist - 4) / 6)) : dist < range ? 1 : 0;
     if (_v.z > 1 || alpha <= 0 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { l.why = "view"; showLabel(l, false); continue; }
@@ -1077,11 +1151,12 @@ function updateLabels() {
 }
 
 // ---------- trains ----------
-let trainRenderer;
+let trainRenderer, trainTokens;
 const trainView = new Map();   // trip id -> {x,z,h,y,s,speed,shape,pos}
 let drawnTrains = [];          // {id, head, tail} of each train drawn this frame (for picking)
 const revealIndex = new Map(); // route -> position in the legend, for the line-by-line reveal
 function buildTrains() {
+  trainTokens = new TokenRenderer(scene);
   trainRenderer = new TrainRenderer(scene, (route) => {
     const r = net.routes[route] || { short: route, color: '#6d6e71', text: '#ffffff' };
     return { label: r.short.replace(/X$/, ''), color: r.color, text: r.text, express: /X$/.test(route) };
@@ -1278,6 +1353,11 @@ function updateTrains(dt) {
   const maxLen = Math.max(state.wpp * 40, 0.35);
   drawnTrains = [];
   trainRenderer.begin();
+  trainTokens.begin();
+  // map symbols until a real train would be over ~70 px long on screen, then the 3D cars
+  const tokens = 0.15 / (state.wpp || 1) < 70;
+  // a little wider than the line, and never under 8 px
+  const tokW = Math.max(r * 2 * 1.55, state.wpp * 8);
   for (const trip of state.trips.values()) {
     const pos = placeTrip(net, trip, now);
     if (!pos) continue;
@@ -1333,6 +1413,25 @@ function updateTrains(dt) {
     v.y += (y - v.y) * Math.min(1, dt * 6);
     v.pos = pos;
     if (!visible) continue;
+    const mineT = state.ride?.trip === trip.id && !state.ride.ended;
+    if (tokens) {
+      // map zoom: a capsule in the route's colour lying on the line, its front where the train is,
+      // never past either end of the track
+      const L = tokW * TOKEN_ASPECT;
+      let cx = v.x, cz = v.z, hh = v.h;
+      if (v.shape) {
+        const end = v.shape.cum[v.shape.cum.length - 1];
+        const c = Math.min(Math.max(v.s - L / 2, L / 2), Math.max(L / 2, end - L / 2));
+        const [xf, zf] = pointAt(v.shape, c + L * 0.3), [xb, zb] = pointAt(v.shape, c - L * 0.3);
+        [cx, cz] = pointAt(v.shape, c);
+        hh = Math.atan2(zf - zb, xf - xb);
+      }
+      const col = mineT ? GOLD : routeColor.get(trip.route) || _grey;
+      trainTokens.add(cx, v.y + trunkLift(cx, cz, trip.route), cz, hh, tokW * (sel ? 1.25 : 1), col, sel ? (mineT ? GOLD : col) : null);
+      const hx = Math.cos(hh) * L / 2, hz = Math.sin(hh) * L / 2;
+      drawnTrains.push({ id: trip.id, head: [cx + hx, v.y, cz + hz], tail: [cx - hx, v.y, cz - hz] });
+      continue;
+    }
     const { len, cars: nCars } = consistOf(trip.route);
     // never thinner than ~7 px on screen up close (~5 px with the whole city in view), so trains stand out
     const S = Math.max(1.5, Math.max(r * 1.8 * (1 - 0.4 * far), state.wpp * (7 - 2 * far)) / (0.169 * len)) * (sel ? 1.2 : 1);
@@ -1353,6 +1452,7 @@ function updateTrains(dt) {
     drawnTrains.push({ id: trip.id, head: [v.x, first.y, v.z], tail: [last.x, last.y, last.z] });
   }
   trainRenderer.end();
+  trainTokens.end();
   for (const id of trainView.keys()) if (!state.trips.has(id)) trainView.delete(id);
 }
 

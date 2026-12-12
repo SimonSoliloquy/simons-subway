@@ -229,3 +229,67 @@ export class TrainRenderer {
     }
   }
 }
+
+// ---------- trains as map symbols ----------
+// At map zoom a train is a flat capsule in its route's colour with a white rim and a thin dark edge,
+// laid on its line like the map's own symbols (Simon, 2026-12-12: "the trains on the line look
+// terrible" as pale boxes). Up close, where a real train is big enough to see, the cars take over.
+const TOKEN_ASPECT = 2.6; // length : width
+function capsule(ctx, x, y, w, h) {
+  const r = h / 2;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arc(x + w - r, y + r, r, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(x + r, y + h); ctx.arc(x + r, y + r, r, Math.PI / 2, Math.PI * 1.5); ctx.closePath();
+}
+function tokenTextures() {
+  const W_ = 208, H_ = 80;
+  // the rim (dark edge, then white) and the fill as separate masks: the fill is tinted per train
+  const rim = canvasTex(W_, H_, (ctx) => {
+    ctx.fillStyle = 'rgba(17,17,17,0.85)'; capsule(ctx, 2, 2, W_ - 4, H_ - 4); ctx.fill();
+    ctx.fillStyle = '#fff'; capsule(ctx, 8, 8, W_ - 16, H_ - 16); ctx.fill();
+  });
+  const fill = canvasTex(W_, H_, (ctx) => { ctx.fillStyle = '#fff'; capsule(ctx, 18, 18, W_ - 36, H_ - 36); ctx.fill(); });
+  return { rim, fill };
+}
+export class TokenRenderer {
+  constructor(scene, max = 1200) {
+    const { rim, fill } = tokenTextures();
+    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const mat = (map) => new THREE.MeshBasicMaterial({ map, color: 0xffffff, transparent: true, depthTest: false, depthWrite: false });
+    this.rim = new THREE.InstancedMesh(geo, mat(rim), max);
+    this.fill = new THREE.InstancedMesh(geo, mat(fill), max);
+    this.halo = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: rim, color: 0xffffff, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }), 16);
+    // over the lines, under the station symbols (20, 21), as a train standing at a station is on the map
+    this.halo.renderOrder = 16; this.rim.renderOrder = 17; this.fill.renderOrder = 18;
+    for (const m of [this.halo, this.rim, this.fill]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; scene.add(m);
+    }
+    this.max = max;
+    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3();
+    this._up = new THREE.Vector3(0, 1, 0);
+  }
+  begin() { this.n = 0; this.nh = 0; }
+  /** x, y, z: centre; h: heading (rad); w: width (km); color: THREE.Color; halo: a colour for a selected train */
+  add(x, y, z, h, w, color, halo = null) {
+    if (this.n >= this.max) return;
+    this._q.setFromAxisAngle(this._up, -h);
+    this._m.compose(this._p.set(x, y, z), this._q, this._s.set(w * TOKEN_ASPECT, 1, w));
+    this.rim.setMatrixAt(this.n, this._m);
+    this.rim.setColorAt(this.n, WHITE);
+    this.fill.setMatrixAt(this.n, this._m);
+    this.fill.setColorAt(this.n, color);
+    this.n++;
+    if (halo && this.nh < 16) {
+      this._m.compose(this._p, this._q, this._s.set(w * TOKEN_ASPECT * 1.9, 1, w * 2.6));
+      this.halo.setMatrixAt(this.nh, this._m); this.halo.setColorAt(this.nh, halo); this.nh++;
+    }
+  }
+  end() {
+    this.rim.count = this.fill.count = this.n; this.halo.count = this.nh;
+    for (const m of [this.rim, this.fill, this.halo]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+  }
+}
+export { TOKEN_ASPECT };
