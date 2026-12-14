@@ -66,33 +66,6 @@ zoom: up close the cars are true length, and at city scale they are enlarged and
 touch like the bands on the printed map. Same-trunk services (A/C/E, B/D/F/M…) are offset side by side, and the
 "Layer height" slider can also stack them vertically.
 
-## AR view (phones)
-
-**Off in 1.0** (2026-12-11): the button shows only in a build with `VITE_AR=on`
-(`VITE_AR=on npm run dev`), and the store apps ship without the camera permission. It comes back in a
-later update; `src/ar.js` and its tests stay.
-
-The **AR** button (phones only) opens the rear camera with every station near you pinned where it
-really is: its route bullets, name and distance float over the street on a pin down to the station.
-Tap a label to see that station on the map. It runs in the browser and in the store apps, with the
-phone's own GPS, compass and motion sensors: no server, no API key, nothing leaves the phone
-(`src/ar.js`). Positions are true geography; GPS is good to about 5–30 m outdoors and the compass to
-about 5–20° (corrected for NYC's 12.7° magnetic declination), so it is approximate. A sideways drag
-turns all the pins by hand to line them up with the street.
-
-Entrances: `npm run fetch` downloads NY Open Data `i9wp-a4ja` (MTA Subway Entrances and Exits) and
-`npm run data` writes `public/data/entrances.json` (`scripts/build_entrances.py`). With it, each label
-sits on the nearest entrance and every entrance close by gets a ring on the pavement (elevators in
-accessibility blue); without it, pins go to the stations.
-
-Next, in order: trains under the street (the X-ray view: live trains are already placed along the
-real track, so they are drawn below the pavement at approximate depth), then depth on the main map
-(elevated lines above the ground, subway lines below it, deep stations deeper).
-
-To bring it back in the store apps: build with `VITE_AR=on` and add the camera permission again
-(`NSCameraUsageDescription` in `ios/App/App/Info.plist`, `android.permission.CAMERA` and the camera
-`uses-feature` in `android/app/src/main/AndroidManifest.xml`).
-
 ## Touch gestures
 
 One finger moves the map. Two fingers, as in Google Earth, one thing per gesture: both fingers moving
