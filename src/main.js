@@ -9,7 +9,6 @@ import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } fro
 import { planLiveGap } from './feed-bundle.js';
 import * as native from './native.js';
 import { createTwoFinger } from './gestures.js';
-import { createAR } from './ar.js';
 
 // Trips and alerts come in one request, with only the feeds that changed, while the map is on
 // screen: just after each MTA publish (every 10 s, refreshLive), so the map is 1-2 s behind the MTA
@@ -3015,36 +3014,10 @@ function updateZoom() {
   layoutStations();
 }
 
-// ---------- AR view (phones): the camera with the stations pinned where they are ----------
-// Off in 1.0 (Simon, 2026-12-11: "cut the AR stuff for now"): it shows only in a build with
-// VITE_AR=on, and the store apps ship without the camera permission.
-const AR_ON = import.meta.env.VITE_AR === 'on';
-let ar = null;
-const arBtn = $('#ar-open');
-function setupAR() {
-  if (!AR_ON) return;
-  // every complex at its true position (the map draws them slightly moved apart), with its routes
-  const places = [...net.complexes.values()].map((c) => ({
-    id: c.members[0].id, ids: c.ids, name: c.name, ada: c.ada,
-    x: c.members.reduce((t, m) => t + m.gx, 0) / c.members.length,
-    z: c.members.reduce((t, m) => t + m.gz, 0) / c.members.length,
-    get routes() {
-      return routesOf(c).map((r) => ({ label: (net.routes[r]?.short || r).replace(/X$/, ''), color: net.routes[r]?.color || '#555', text: net.routes[r]?.text || '#fff' }));
-    },
-  }));
-  ar = createAR({ places, origin: net.origin, onOpen: (id) => select({ kind: 'station', id }, { fly: true }) });
-  if (!ar.supported() || !matchMedia('(pointer: coarse)').matches) return;
-  arBtn.hidden = false;
-  arBtn.addEventListener('click', async () => {
-    try { native.haptic(); await ar.open(); } catch (err) { toast(esc(err.message || 'Could not start the AR view.')); }
-  });
-}
-
 // ---------- main loop ----------
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(0.1, clock.getDelta());
-  if (ar?.active) { requestAnimationFrame(frame); return; } // the AR view draws instead
   updateFlight();
   updateZoom();
   updateTrains(dt);
@@ -3113,7 +3086,6 @@ async function start() {
   }
   const stationParam = new URLSearchParams(location.search).get('station');
   if (stationParam && net.stations.has(stationParam)) select({ kind: 'station', id: stationParam }, { fly: true });
-  setupAR();
   frame();
   setInterval(tick, 1000);
   setStatus('Connecting to MTA feeds…');

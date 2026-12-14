@@ -17,7 +17,7 @@ if [ "${SDK%%.*}" -lt 27 ] && [ "$ALLOW_OLD_SDK" != 1 ]; then
   echo "refused: iOS SDK $SDK; Apple's ITMS-90725 needs the iOS 27 SDK (Xcode 27). Install Xcode 27, or set ALLOW_OLD_SDK=1 knowingly." >&2
   exit 2
 fi
-for k in NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription NSMotionUsageDescription ITSAppUsesNonExemptEncryption; do
+for k in NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription ITSAppUsesNonExemptEncryption; do
   /usr/libexec/PlistBuddy -c "Print :$k" ios/App/App/Info.plist > /dev/null 2>&1 || { echo "refused: Info.plist lacks $k (ITMS-90683)" >&2; exit 2; }
 done
 # App Store Preflight checks (skill ~/.claude/skills/app-store-preflight-skills, run 2026-12-12):
