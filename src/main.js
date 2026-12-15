@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_MAG } from './network.js';
-import { TrainRenderer, consistOf } from './trains.js';
+import { TrainRenderer, TokenRenderer, TOKEN_ASPECT, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
 import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
 import { planLiveGap } from './feed-bundle.js';
@@ -1388,11 +1388,13 @@ function updateLabels() {
 }
 
 // ---------- trains ----------
-let trainRenderer;
+let trainRenderer, trainTokens;
+const TOKEN_UNTIL_PX = 20; // px; at 12 the 3D cars were thin silver slivers on the lines
 const trainView = new Map();   // trip id -> {x,z,h,y,s,speed,shape,pos}
 let drawnTrains = [];          // {id, head, tail} of each train drawn this frame (for picking)
 const revealIndex = new Map(); // route -> position in the legend, for the line-by-line reveal
 function buildTrains() {
+  trainTokens = new TokenRenderer(scene);
   trainRenderer = new TrainRenderer(scene, (route) => {
     const r = net.routes[route] || { short: route, color: '#6d6e71', text: '#ffffff' };
     return { label: r.short.replace(/X$/, ''), color: r.color, text: r.text, express: /X$/.test(route) };
@@ -1589,8 +1591,13 @@ function updateTrains(dt) {
   const maxLen = Math.max(state.wpp * 40, 0.35);
   drawnTrains = [];
   trainRenderer.begin();
-  // 3D cars at every zoom (Simon, 2026-12-14: "make the trains 3d again"); the flat route-bullet
-  // tokens (TokenRenderer in trains.js) are no longer drawn
+  trainTokens.begin();
+  // zoomed out, trains are the map's route bullets (dots); closer in, the 3D cars. Simon, 2026-12-14:
+  // "make the trains 3d again", then "I want the dots when you're zoomed out". The switch is when a
+  // real 150 m car would be TOKEN_UNTIL_PX long on screen.
+  const tokens = 0.15 / (state.wpp || 1) < TOKEN_UNTIL_PX;
+  // a little wider than the line, and never under 8 px
+  const tokW = Math.max(r * 2 * 1.2, state.wpp * 5.5);
   for (const trip of state.trips.values()) {
     const pos = placeTrip(net, trip, now);
     if (!pos) continue;
@@ -1646,6 +1653,25 @@ function updateTrains(dt) {
     v.y += (y - v.y) * Math.min(1, dt * 6);
     v.pos = pos;
     if (!visible) continue;
+    const mineT = state.ride?.trip === trip.id && !state.ride.ended;
+    if (tokens) {
+      // map zoom: a capsule in the route's colour lying on the line, its front where the train is,
+      // never past either end of the track
+      const L = tokW * TOKEN_ASPECT;
+      let cx = v.x, cz = v.z, hh = v.h;
+      if (v.shape) {
+        const end = v.shape.cum[v.shape.cum.length - 1];
+        const c = Math.min(Math.max(v.s - L / 2, L / 2), Math.max(L / 2, end - L / 2));
+        const [xf, zf] = pointAt(v.shape, c + L * 0.3), [xb, zb] = pointAt(v.shape, c - L * 0.3);
+        [cx, cz] = pointAt(v.shape, c);
+        hh = Math.atan2(zf - zb, xf - xb);
+      }
+      const col = mineT ? GOLD : routeColor.get(trip.route) || _grey;
+      trainTokens.add(cx, v.y + trunkLift(cx, cz, trip.route), cz, hh, tokW * (sel ? 1.25 : 1), col, sel ? (mineT ? GOLD : col) : null, trip.route);
+      const hx = Math.cos(hh) * L / 2, hz = Math.sin(hh) * L / 2;
+      drawnTrains.push({ id: trip.id, head: [cx + hx, v.y, cz + hz], tail: [cx - hx, v.y, cz - hz] });
+      continue;
+    }
     const { len, cars: nCars } = consistOf(trip.route);
     // never thinner than ~7 px on screen up close (~5 px with the whole city in view), so trains stand out
     const S = Math.max(1.5, Math.max(r * 1.8 * (1 - 0.4 * far), state.wpp * (7 - 2 * far)) / (0.169 * len)) * (sel ? 1.2 : 1);
@@ -1666,6 +1692,7 @@ function updateTrains(dt) {
     drawnTrains.push({ id: trip.id, head: [v.x, first.y, v.z], tail: [last.x, last.y, last.z] });
   }
   trainRenderer.end();
+  trainTokens.end();
   for (const id of trainView.keys()) if (!state.trips.has(id)) trainView.delete(id);
 }
 
