@@ -320,8 +320,9 @@ export class TokenRenderer {
     this.halo = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 32).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }), 16);
     // direction: a small black triangle just outside the bullet, pointing the way the train is going
-    // (Simon, 2026-12-14), with a white edge so it shows on a dark line
-    const tri = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0.5, 0), new THREE.Vector2(-0.5, 0.55), new THREE.Vector2(-0.5, -0.55)]))
+    // (Simon, 2026-12-14), with a white edge so it shows on a dark line. Low and wide, about 0.4 as
+    // long as it is wide (Simon: "too pointy, it should be flatter")
+    const tri = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0.25, 0), new THREE.Vector2(-0.25, 0.6), new THREE.Vector2(-0.25, -0.6)]))
       .rotateX(-Math.PI / 2);
     const flat = (color) => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true });
     this.arrowEdge = new THREE.InstancedMesh(tri, flat(0xffffff), max);
@@ -350,7 +351,7 @@ export class TokenRenderer {
     this.aCell.setXY(this.n, i % ATLAS_N, Math.floor(i / ATLAS_N));
     if (YELLOW.has(b)) this.aCell.setX(this.n, -(i % ATLAS_N) - ATLAS_N);
     // the triangle: its base tucked under the bullet's edge, its tip out in front
-    const t = d * 0.42, ox = Math.cos(h), oz = Math.sin(h), r = d / 2 + t * 0.3;
+    const t = d * 0.6, ox = Math.cos(h), oz = Math.sin(h), r = d / 2 + t * 0.1;
     this._q.setFromAxisAngle(this._up, -h);
     this._m.compose(this._p.set(x + ox * r, y, z + oz * r), this._q, this._s.set(t * 1.35, 1, t * 1.35));
     this.arrowEdge.setMatrixAt(this.n, this._m);
