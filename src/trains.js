@@ -319,16 +319,25 @@ export class TokenRenderer {
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.halo = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 32).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }), 16);
+    // direction: a small black triangle just outside the bullet, pointing the way the train is going
+    // (Simon, 2026-12-14), with a white edge so it shows on a dark line
+    const tri = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0.5, 0), new THREE.Vector2(-0.5, 0.55), new THREE.Vector2(-0.5, -0.55)]))
+      .rotateX(-Math.PI / 2);
+    const flat = (color) => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true });
+    this.arrowEdge = new THREE.InstancedMesh(tri, flat(0xffffff), max);
+    this.arrow = new THREE.InstancedMesh(tri, flat(0x111111), max);
     // over the lines and the station symbols (20, 21): a train at a station stays in sight
-    this.halo.renderOrder = 22; this.mesh.renderOrder = 23;
-    for (const m of [this.halo, this.mesh]) {
+    this.halo.renderOrder = 22; this.arrowEdge.renderOrder = 23; this.arrow.renderOrder = 24; this.mesh.renderOrder = 25;
+    for (const m of [this.halo, this.arrowEdge, this.arrow, this.mesh]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; scene.add(m);
     }
     this.max = max;
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3();
+    this._up = new THREE.Vector3(0, 1, 0);
   }
   begin() { this.n = 0; this.nh = 0; }
-  /** x, y, z: centre; h: heading (unused: the letter stays upright); w: diameter (km); color: THREE.Color;
+  /** x, y, z: centre; h: heading (radians, as the cars use it: the triangle points that way; the
+   *  letter stays upright); w: diameter (km); color: THREE.Color;
    *  halo: a colour for a selected train; route: the train's route */
   add(x, y, z, h, w, color, halo = null, route = '') {
     if (this.n >= this.max) return;
@@ -340,6 +349,14 @@ export class TokenRenderer {
     // (a negative column marks a black letter; the shader takes its absolute cell)
     this.aCell.setXY(this.n, i % ATLAS_N, Math.floor(i / ATLAS_N));
     if (YELLOW.has(b)) this.aCell.setX(this.n, -(i % ATLAS_N) - ATLAS_N);
+    // the triangle: its base tucked under the bullet's edge, its tip out in front
+    const t = d * 0.42, ox = Math.cos(h), oz = Math.sin(h), r = d / 2 + t * 0.3;
+    this._q.setFromAxisAngle(this._up, -h);
+    this._m.compose(this._p.set(x + ox * r, y, z + oz * r), this._q, this._s.set(t * 1.35, 1, t * 1.35));
+    this.arrowEdge.setMatrixAt(this.n, this._m);
+    this._m.compose(this._p.set(x + ox * r, y, z + oz * r), this._q, this._s.set(t, 1, t));
+    this.arrow.setMatrixAt(this.n, this._m);
+    this._q.identity(); this._p.set(x, y, z);
     this.n++;
     if (halo && this.nh < 16) {
       this._m.compose(this._p, this._q, this._s.set(d * 1.8, 1, d * 1.8));
@@ -347,8 +364,8 @@ export class TokenRenderer {
     }
   }
   end() {
-    this.mesh.count = this.n; this.halo.count = this.nh;
-    for (const m of [this.mesh, this.halo]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    this.mesh.count = this.arrow.count = this.arrowEdge.count = this.n; this.halo.count = this.nh;
+    for (const m of [this.mesh, this.halo, this.arrow, this.arrowEdge]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     this.aColor.needsUpdate = true; this.aCell.needsUpdate = true;
   }
 }
