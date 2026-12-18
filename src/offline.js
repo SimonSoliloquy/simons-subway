@@ -10,6 +10,45 @@ export async function fetchWithin(url, ms, read, opts = {}) {
   try { return await read(await fetch(url, { ...opts, signal: ctl.signal })); } finally { clearTimeout(timer); }
 }
 
+/**
+ * A reply's headers and bytes, however slow the connection: it is given up only when nothing at all
+ * has arrived for stallMs (or after maxMs). A fixed limit would cut off every reply on a slow phone.
+ * A connection that failed throws with `lost` set; an answer with an error in it throws with `http`.
+ */
+export async function fetchBytes(url, { stallMs = 15_000, maxMs = 120_000 } = {}) {
+  const ctl = new AbortController(), giveUp = () => ctl.abort(new Error('timed out'));
+  let stall = setTimeout(giveUp, stallMs);
+  const max = setTimeout(giveUp, maxMs);
+  const moving = () => { clearTimeout(stall); stall = setTimeout(giveUp, stallMs); };
+  try {
+    const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+    moving();
+    if (!res.ok) throw Object.assign(new Error(`${url} → HTTP ${res.status}`), { http: res.status });
+    const parts = [], reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      moving(); parts.push(value);
+    }
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) { bytes.set(p, o); o += p.length; }
+    return { headers: res.headers, bytes };
+  } catch (err) {
+    throw err.http ? err : Object.assign(new Error(err.message || 'connection failed', { cause: err }), { lost: true });
+  } finally { clearTimeout(stall); clearTimeout(max); }
+}
+
+/**
+ * Is the live data out of reach? failingSince: when (s) connections began to fail with none working
+ * since, or 0; newest: the time (s) of the last data. A slow or dropped reply is not "no signal": the
+ * trains drive on along their predicted times for a minute, unless the phone says it is offline or
+ * the data is too old to place them (a phone opened again after a while).
+ */
+export const NO_SIGNAL_S = 60, TOO_OLD_S = 5 * 60;
+export const signalLost = (failingSince, newest, online, now = Date.now() / 1000) =>
+  !!failingSince && (online === false || now - failingSince > NO_SIGNAL_S || now - newest > TOO_OLD_S);
+
 /** Keep trying fn until it works, waiting 1, 2, 4 then 8 s (or until the phone is back online). */
 export async function persist(fn, { onRetry = () => {}, waitFor = (ms) => Promise.race([wait(ms), backOnline()]) } = {}) {
   for (let n = 0; ; n++) {

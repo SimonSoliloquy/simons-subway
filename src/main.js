@@ -9,7 +9,7 @@ import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } fro
 import { planLiveGap } from './feed-bundle.js';
 import * as native from './native.js';
 import { createTwoFinger } from './gestures.js';
-import { keepUpToDate, persist, savedView } from './offline.js';
+import { keepUpToDate, persist, savedView, signalLost } from './offline.js';
 import { LabelLayer } from './label-layer.js';
 import { besideSymbol, printedGap, textAngle } from './label-place.js';
 
@@ -81,7 +81,7 @@ const state = {
   alerts: [],
   status: new Map(),       // route -> {type, rank, planned, count}
   outages: null,           // {current, upcoming} from fetchOutages
-  feedTime: 0, feedTimes: {}, oldest: 0, newest: 0, moving: 0, feedErrors: [],
+  feedTime: 0, feedTimes: {}, oldest: 0, newest: 0, moving: 0, feedErrors: [], failingSince: 0,
   revealClock: -1,         // seconds since the first live data arrived (-1: not yet)
 };
 
@@ -1960,11 +1960,9 @@ function freshText() {
   return `updated ${age < 60 ? age + ' s' : Math.floor(age / 60) + ' min'} ago`;
 }
 // Out of reach of the live data: the map is shown with no trains and no arrival times, rather than
-// guesses (Simon, 2026-12-18: "it should just show the map with no trains on it"). One dropped
-// request is not enough, or the trains would blink on a weak signal: the data is also 25 s old, or
-// the phone says it is offline.
-const NO_SIGNAL_S = 25;
-const noSignal = () => !!state.unreachable && (navigator.onLine === false || Date.now() / 1000 - state.newest > NO_SIGNAL_S);
+// guesses (Simon, 2026-12-18: "it should just show the map with no trains on it"). Only when the signal
+// is really gone (signalLost, src/offline.js): a slow connection must never wipe the trains.
+const noSignal = () => signalLost(state.failingSince, state.newest, navigator.onLine);
 const isStale = () => !!state.oldest && Date.now() / 1000 - state.oldest > STALE_S;
 
 function accessibilityHtml(c) {
@@ -2963,9 +2961,11 @@ async function refreshLive() {
   } catch (err) {
     liveGap = LIVE_REFRESH_MS;
     console.error(err);
-    state.unreachable = !err.http; // (an answer with an error in it is not a lost signal)
+    // (an answer with an error in it is not a lost signal)
+    state.failingSince = err.lost ? state.failingSince || Date.now() / 1000 : 0;
     if (state.newest) { renderLiveStatus(); renderDetails(); renderBoard(); }
-    else setStatus(state.unreachable ? 'No signal · map only' : 'Live trains unavailable, trying again…', state.unreachable ? 'stale' : 'error');
+    else if (err.lost && navigator.onLine === false) setStatus('No signal · map only', 'stale');
+    else setStatus(err.lost ? 'Weak signal, still loading the trains…' : 'Live trains unavailable, trying again…', 'error');
     return;
   } finally {
     liveBusy = false;
@@ -2973,7 +2973,7 @@ async function refreshLive() {
     clearTimeout(liveTimer);
     liveTimer = setTimeout(runRefreshes, Math.max(0, t0 + liveGap - Date.now()) + 5);
   }
-  state.unreachable = false;
+  state.failingSince = 0;
   if (live.alerts) applyAlerts(live.alerts);
   if (live.trips) applyTrips(live.trips);
   else renderLiveStatus(); // the data age in the status line still moves on
@@ -3060,6 +3060,7 @@ function onReturn() {
   glide.pending = true; glide.until = performance.now() + 10_000; // until the data is in (at most 10 s)
   const live = refreshes.find((r) => r.fn === refreshLive);
   if (live) live.last = 0;
+  state.failingSince = 0; // what failed before the page was hidden says nothing about the signal now
 }
 
 // On a phone the station card covers the lower half of the screen, so the view is lifted

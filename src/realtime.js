@@ -12,7 +12,7 @@
 // gtfs-realtime-service-status.proto both claim extension number 1001 on FeedHeader.
 import protobuf from 'protobufjs';
 import { BUNDLE_TRIP_FEEDS, decodeBundle, haveParam } from './feed-bundle.js';
-import { fetchWithin } from './offline.js';
+import { fetchBytes, fetchWithin } from './offline.js';
 
 const SITE = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
 // the store apps bundle the page but read the feeds from the live site's relay
@@ -32,6 +32,8 @@ async function loadRoot(dir, file) {
   const root = new protobuf.Root();
   // imports are written as "com/google/transit/realtime/gtfs-realtime.proto"
   root.resolvePath = (_origin, target) => dir + target.replace(/^.*?(com\/google\/)/, 'com/google/');
+  // in the browser a definition file that hangs is given up, so start() can ask again
+  if (typeof document !== 'undefined') root.fetch = (url, done) => { fetchWithin(url, 30_000, (r) => { if (!r.ok) throw new Error(`${url} → HTTP ${r.status}`); return r.text(); }).then((s) => done(null, s), done); };
   await root.load('com/google/transit/realtime/' + file, { keepCase: false });
   return root.lookupType('transit_realtime.FeedMessage');
 }
@@ -70,26 +72,24 @@ export async function fetchTrips() {
  */
 const live = new Map(); // feed name -> {ver, msg}
 let liveFailed = '';
-// time allowed for one request: the first brings every feed (about 0.1 MB), later ones only changes
-const FIRST_MS = 30_000, NEXT_MS = 12_000;
 export async function fetchLive() {
   const have = new Map([...live].map(([n, f]) => [n, f.ver]));
   const url = BUNDLE_URL + (have.size ? '&have=' + encodeURIComponent(haveParam(have)) : '');
-  const [nextHeader, body] = await fetchWithin(url, have.size ? NEXT_MS : FIRST_MS, async (res) => {
-    if (!res.ok) throw Object.assign(new Error(`live data → HTTP ${res.status}`), { http: res.status });
-    return [res.headers.get('X-Feed-Next'), new Uint8Array(await res.arrayBuffer())];
-  }, { cache: 'no-store' });
+  const { headers, bytes: body } = await fetchBytes(url);
+  const nextHeader = headers.get('X-Feed-Next');
   const nextIn = nextHeader != null && /^\d+$/.test(nextHeader) ? Number(nextHeader) : null;
   const out = readLive(body);
   return { ...out, nextIn };
 }
-function readLive(body) {
+export function readLive(body) {
   const got = new Set(), changed = new Set();
   for (const { name, ver, bytes } of decodeBundle(body)) {
     got.add(name);
     if (!bytes) { if (!live.has(name)) got.delete(name); continue; } // "unchanged" for a copy we no longer have
     const type = name === 'alerts' ? mercuryType : nyctType;
-    live.set(name, { ver, msg: type.toObject(type.decode(bytes), DECODE_OPTS) });
+    try { live.set(name, { ver, msg: type.toObject(type.decode(bytes), DECODE_OPTS) }); } catch (err) {
+      console.error(name, err); got.delete(name); continue; // one damaged feed never takes the others with it
+    }
     changed.add(name);
   }
   // a feed left out failed this time: it counts as failed, and its next copy is decoded afresh

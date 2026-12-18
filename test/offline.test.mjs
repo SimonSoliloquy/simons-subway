@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { fetchWithin, getJson, persist } from '../src/offline.js';
+import { fetchBytes, fetchWithin, getJson, persist, signalLost } from '../src/offline.js';
 
 const withFetch = async (fake, run) => { const real = globalThis.fetch; globalThis.fetch = fake; try { return await run(); } finally { globalThis.fetch = real; } };
 const now = () => Promise.resolve();
@@ -27,6 +27,33 @@ test('a missing required file stops, instead of trying for ever', async () => {
 test('a request that hangs is given up', async () => {
   await assert.rejects(withFetch((u, { signal }) => new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))),
     () => fetchWithin('x', 20, (r) => r.text())), /timed out/);
+});
+
+const drip = (chunks, gap, hang = false) => async (u, { signal }) => new Response(new ReadableStream({
+  async start(c) {
+    signal.addEventListener('abort', () => { try { c.error(signal.reason); } catch { /* closed */ } });
+    for (const b of chunks) { await new Promise((r) => setTimeout(r, gap)); if (signal.aborted) return; c.enqueue(new Uint8Array([b])); }
+    if (!hang) c.close();
+  },
+}));
+test('live data on a slow connection is waited for as long as bytes keep arriving', async () => {
+  // 8 pieces 30 ms apart take 240 ms in all, well past the 100 ms allowed without any
+  const r = await withFetch(drip([1, 2, 3, 4, 5, 6, 7, 8], 30), () => fetchBytes('x', { stallMs: 100 }));
+  assert.deepEqual([...r.bytes], [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+test('live data that stops arriving is given up as a lost connection; an error answer is not one', async () => {
+  await assert.rejects(withFetch(drip([1, 2], 5, true), () => fetchBytes('x', { stallMs: 40 })), (e) => e.lost === true);
+  await assert.rejects(withFetch(async () => { throw new TypeError('Load failed'); }, () => fetchBytes('x')), (e) => e.lost === true);
+  await assert.rejects(withFetch(async () => new Response('', { status: 502 }), () => fetchBytes('x')), (e) => e.http === 502 && !e.lost);
+});
+test('the trains are only taken off the map when the signal is really gone', () => {
+  const t = 1_000_000;
+  assert.equal(signalLost(0, t - 10, true, t), false);
+  assert.equal(signalLost(0, t - 10, false, t), false); // replies still come in, whatever the phone says
+  assert.equal(signalLost(t - 5, t - 40, true, t), false); // one slow or dropped reply
+  assert.equal(signalLost(t - 5, t - 40, false, t), true); // the phone says it is offline
+  assert.equal(signalLost(t - 61, t - 90, true, t), true); // nothing for a minute
+  assert.equal(signalLost(t - 1, t - 600, true, t), true); // opened again after ten minutes, no connection
 });
 
 // public/sw.js, run with a small stand-in for the browser's caches
