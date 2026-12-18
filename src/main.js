@@ -1452,11 +1452,11 @@ function updateLabels() {
 
 // ---------- trains ----------
 let trainRenderer, trainTokens;
-// The 3D cars start when a real 150 m car would be this long on screen. From 5 px when the map is
-// tilted (about 4x further out than the old 20 px; Simon, 2026-12-18: "need to start rendered in 3d
+// The 3D cars start when a real 150 m car would be this long on screen. From 2.5 px when the map is
+// tilted (8x further out than the old 20 px, nearly the whole city; Simon, 2026-12-18: "need to start rendered in 3d
 // from further out"). Straight down a far-off car is only a thin outline on its line, so there the
 // dots stay until 14 px.
-const CARS_FROM_PX = { tilted: 5, flat: 14 }, TILTED = THREE.MathUtils.degToRad(25);
+const CARS_FROM_PX = { tilted: 2.5, flat: 14 }, TILTED = THREE.MathUtils.degToRad(25);
 const trainView = new Map();   // trip id -> {x,z,h,y,s,speed,shape,pos}
 let drawnTrains = [];          // {id, head, tail} of each train drawn this frame (for picking)
 const revealIndex = new Map(); // route -> position in the legend, for the line-by-line reveal
@@ -2932,7 +2932,7 @@ addEventListener('keydown', (e) => {
 function renderLiveStatus() {
   if (!state.newest) return;
   if (state.noSignal) {
-    setStatus(`${state.moving} trains, estimated · ${freshText()} · no signal, trying again`, 'live stale');
+    setStatus(`No signal · ${state.moving} trains estimated · ${freshText().replace('updated ', '')}`, 'live stale');
     return;
   }
   const errs = state.feedErrors.length ? ` · ${state.feedErrors.length} feed(s) failed` : '';

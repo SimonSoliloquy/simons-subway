@@ -73,6 +73,21 @@ the same way tilts (up or down) or moves the map (sideways), a pinch zooms towar
 twist turns the map. Whichever starts first holds until a finger lifts (2026-12-11). Only movement both fingers share tilts, so a
 pinch never tilts (`src/gestures.js`, tested in `test/gestures.test.mjs`).
 
+## On a weak signal
+
+The page keeps itself on the phone (`public/sw.js`; the build fills in its file list, `vite.config.js`),
+so after one visit it opens with no signal. The last live data is kept too, for 20 minutes: the trains
+then run on their predicted times and the status line says "No signal · … estimated". Loading retries
+until it works (`src/offline.js`). When a new version is out, an open page reloads itself once nobody
+has touched it for a minute, or when it is next brought back on screen. To test: `npm run build`, serve
+it with `npx vite preview`, open it once, stop the server and reload.
+
+## Station names
+
+Names are drawn into the map's own picture (`src/label-layer.js`), not as HTML over it: a phone moves
+HTML and the canvas on separate schedules, and the names trailed the map while it moved. Where a name
+goes beside its symbol is `src/label-place.js`.
+
 ## Rides
 
 **Released 2026-11-16:** the code switch is off by default (`RIDES_ON` needs `VITE_RIDES=on` at build
