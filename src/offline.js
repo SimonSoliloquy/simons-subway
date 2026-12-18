@@ -37,25 +37,6 @@ export function getJson(url, { optional = false, ms = 30_000 } = {}) {
   });
 }
 
-// ---- the last live data, kept on the phone ----
-// Opened with no signal, the map starts from the last feeds it saw: each trip carries its predicted
-// times, so the trains can still be placed. It is marked as not real time (isStale in main.js).
-const FEED_CACHE = 'subway-feeds', FEED_KEY = 'https://saved.simons-subway/feeds';
-export const SAVED_FEED_MAX_S = 20 * 60;
-export async function saveFeeds(bytes) {
-  try {
-    const c = await caches.open(FEED_CACHE);
-    await c.put(FEED_KEY, new Response(bytes, { headers: { 'X-Saved': String(Math.round(Date.now() / 1000)) } }));
-  } catch { /* private browsing, or no room: nothing is kept */ }
-}
-export async function savedFeeds(now = Date.now() / 1000) {
-  try {
-    const r = await (await caches.open(FEED_CACHE)).match(FEED_KEY);
-    if (!r || now - Number(r.headers.get('X-Saved')) > SAVED_FEED_MAX_S) return null;
-    return new Uint8Array(await r.arrayBuffer());
-  } catch { return null; }
-}
-
 // ---- new versions ----
 // public/sw.js keeps the whole page on the phone and opens it from there. When a new version has
 // been downloaded, the page reloads itself at a moment nobody is using it.

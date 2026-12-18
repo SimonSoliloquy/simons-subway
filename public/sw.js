@@ -22,7 +22,7 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k.startsWith('subway-page-') && k !== CACHE) await caches.delete(k);
+  for (const k of await caches.keys()) if (k.startsWith('subway-') && k !== CACHE) await caches.delete(k);
   await self.clients.claim();
 })()));
 self.addEventListener('fetch', (e) => {

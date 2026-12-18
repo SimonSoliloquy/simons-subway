@@ -76,8 +76,8 @@ pinch never tilts (`src/gestures.js`, tested in `test/gestures.test.mjs`).
 ## On a weak signal
 
 The page keeps itself on the phone (`public/sw.js`; the build fills in its file list, `vite.config.js`),
-so after one visit it opens with no signal. The last live data is kept too, for 20 minutes: the trains
-then run on their predicted times and the status line says "No signal · … estimated". Loading retries
+so after one visit it opens with no signal. With no signal it is just the map: no trains and no arrival
+times (`noSignal` in `src/main.js`), and they come back with the signal. Loading retries
 until it works (`src/offline.js`). When a new version is out, an open page reloads itself once nobody
 has touched it for a minute, or when it is next brought back on screen. To test: `npm run build`, serve
 it with `npx vite preview`, open it once, stop the server and reload.

@@ -11,8 +11,8 @@
 // Two protobuf roots are needed because gtfs-realtime-NYCT.proto and
 // gtfs-realtime-service-status.proto both claim extension number 1001 on FeedHeader.
 import protobuf from 'protobufjs';
-import { BUNDLE_TRIP_FEEDS, decodeBundle, encodeBundle, haveParam } from './feed-bundle.js';
-import { fetchWithin, saveFeeds, savedFeeds } from './offline.js';
+import { BUNDLE_TRIP_FEEDS, decodeBundle, haveParam } from './feed-bundle.js';
+import { fetchWithin } from './offline.js';
 
 const SITE = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
 // the store apps bundle the page but read the feeds from the live site's relay
@@ -68,30 +68,20 @@ export async function fetchTrips() {
  * them, or null when unchanged; nextIn: ms until the MTA's next copy is out (the relay's
  * X-Feed-Next), or null when the relay did not say. Throws when the request fails.
  */
-const live = new Map(); // feed name -> {ver, msg, bytes}
-let liveFailed = '', lastSave = 0;
-const SAVE_EVERY_MS = 60_000;
+const live = new Map(); // feed name -> {ver, msg}
+let liveFailed = '';
 // time allowed for one request: the first brings every feed (about 0.1 MB), later ones only changes
 const FIRST_MS = 30_000, NEXT_MS = 12_000;
 export async function fetchLive() {
   const have = new Map([...live].map(([n, f]) => [n, f.ver]));
   const url = BUNDLE_URL + (have.size ? '&have=' + encodeURIComponent(haveParam(have)) : '');
   const [nextHeader, body] = await fetchWithin(url, have.size ? NEXT_MS : FIRST_MS, async (res) => {
-    if (!res.ok) throw new Error(`live data → HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`live data → HTTP ${res.status}`), { http: res.status });
     return [res.headers.get('X-Feed-Next'), new Uint8Array(await res.arrayBuffer())];
   }, { cache: 'no-store' });
   const nextIn = nextHeader != null && /^\d+$/.test(nextHeader) ? Number(nextHeader) : null;
   const out = readLive(body);
-  if (Date.now() - lastSave > SAVE_EVERY_MS) {
-    lastSave = Date.now();
-    saveFeeds(encodeBundle([...live].map(([name, f]) => ({ name, ver: f.ver, bytes: f.bytes }))));
-  }
   return { ...out, nextIn };
-}
-/** The last live data kept on this phone, if recent (src/offline.js): {trips, alerts}, or null. */
-export async function fetchSaved() {
-  const body = live.size ? null : await savedFeeds();
-  return body && !live.size ? readLive(body) : null;
 }
 function readLive(body) {
   const got = new Set(), changed = new Set();
@@ -99,7 +89,7 @@ function readLive(body) {
     got.add(name);
     if (!bytes) { if (!live.has(name)) got.delete(name); continue; } // "unchanged" for a copy we no longer have
     const type = name === 'alerts' ? mercuryType : nyctType;
-    live.set(name, { ver, bytes, msg: type.toObject(type.decode(bytes), DECODE_OPTS) });
+    live.set(name, { ver, msg: type.toObject(type.decode(bytes), DECODE_OPTS) });
     changed.add(name);
   }
   // a feed left out failed this time: it counts as failed, and its next copy is decoded afresh

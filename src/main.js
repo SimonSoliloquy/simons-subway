@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_MAG } from './network.js';
 import { TrainRenderer, TokenRenderer, TOKEN_ASPECT, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
-import { initProtos, fetchLive, fetchSaved, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
+import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
 import { planLiveGap } from './feed-bundle.js';
 import * as native from './native.js';
 import { createTwoFinger } from './gestures.js';
@@ -1656,6 +1656,7 @@ function updateTrains(dt) {
   // the front cars are drawn: as many as fit in ~40 px, or the whole train up close.
   const r = tubeRadius.value;
   const maxLen = Math.max(state.wpp * 40, 0.35);
+  const showing = state.showTrains && !noSignal();
   drawnTrains = [];
   trainRenderer.begin();
   trainTokens.begin();
@@ -1672,7 +1673,7 @@ function updateTrains(dt) {
     // train counts as waiting until it has left (or is standing at) its first stop
     const waiting = pos.state === 'origin';
     const sel = (state.selected?.kind === 'train' && state.selected.id === trip.id) || state.ride?.trip === trip.id;
-    const visible = state.showTrains && (sel || ((state.showWaiting || !waiting) && routeRuns(trip.route) && revealed(trip.route)
+    const visible = showing && (sel || ((state.showWaiting || !waiting) && routeRuns(trip.route) && revealed(trip.route)
       && (!state.focusRoute || trip.route === state.focusRoute)));
     let v = trainView.get(trip.id);
     const y = heightOf(trip.route) + tubeRadius.value * 0.45; // riding on the line
@@ -1930,6 +1931,7 @@ const mins = (t, now) => { const d = t - now; return d < 30 ? 'now' : `${Math.fl
 /** Live arrivals at a station, split by direction, from every trip's stop_time_updates. */
 function stationArrivals(id, now, horizon = 45 * 60) {
   const out = { N: [], S: [] };
+  if (noSignal()) return out;
   const ids = complexOf(id)?.ids || new Set([id]);
   for (const t of state.trips.values()) {
     for (const s of t.stus) {
@@ -1957,6 +1959,12 @@ function freshText() {
   const age = Math.max(0, Math.round(Date.now() / 1000 - state.newest));
   return `updated ${age < 60 ? age + ' s' : Math.floor(age / 60) + ' min'} ago`;
 }
+// Out of reach of the live data: the map is shown with no trains and no arrival times, rather than
+// guesses (Simon, 2026-12-18: "it should just show the map with no trains on it"). One dropped
+// request is not enough, or the trains would blink on a weak signal: the data is also 25 s old, or
+// the phone says it is offline.
+const NO_SIGNAL_S = 25;
+const noSignal = () => !!state.unreachable && (navigator.onLine === false || Date.now() / 1000 - state.newest > NO_SIGNAL_S);
 const isStale = () => !!state.oldest && Date.now() / 1000 - state.oldest > STALE_S;
 
 function accessibilityHtml(c) {
@@ -2018,11 +2026,11 @@ function renderDetails() {
     const order = [...blocks].sort((a, b) => b[1].size - a[1].size); // the main platforms first
     const row = (xs) => `<div class="row click" data-trip="${esc(xs[0].t.id)}">${bullet(xs[0].t.route, 'sm')}<span class="dest">to ${esc(destName(xs[0].t))}${xs[0].t.delayed ? ' <span class="tag bad">delayed</span>' : ''}</span><span class="tm"><b>${when(xs[0].s.arr)}</b>${xs[1] ? `<span>then ${when(xs[1].s.arr)}</span>` : ''}</span></div>`;
     const blockHtml = order.map(([label, g]) => `<div class="band">${esc(label)}</div>${[...g.values()].slice(0, perBlock).map(row).join('')}`).join('')
-      || '<div class="row muted">No trains in the next 45 min</div>';
+      || `<div class="row muted">${noSignal() ? 'No signal: arrival times come back with it' : 'No trains in the next 45 min'}</div>`;
     const alertBox = (a) => `<div class="notice">${a.routes.size ? [...a.routes].filter((r) => net.routes[r]).slice(0, 4).map((r) => bullet(r, 'xs')).join('') : ''}<span><b>${esc(a.type)}</b>${a.period ? ' · ' + esc(a.period) : ''}. ${richText(a.header)}</span></div>`;
     const lift = (o) => `<div class="lift">${isa(1)}<span>Elevator out${o.serving ? ': ' + esc(o.serving) : ''}${o.eta ? ` · back ${esc(nyDate(o.eta))}` : ''}</span></div>`;
     const head = `<div class="sign"><div class="name"><h3>${esc(st.name)} ${isa(st.ada)}</h3>${close}</div><div class="bullets">${routesOf(st).filter((r) => !/X$/.test(r)).map((r) => bullet(r, 'sm')).join('')}</div></div>`;
-    const stale = isStale() ? '<div class="sub stale-note">Live times may not be real time</div>' : '';
+    const stale = isStale() && !noSignal() ? '<div class="sub stale-note">Live times may not be real time</div>' : '';
     if (!state.more) {
       setCard(el, `${head}${blockHtml}${stale}${alerts.slice(0, 2).map(alertBox).join('')}${elevators.slice(0, 2).map(lift).join('')}${more('All trains and station info')}`);
       return;
@@ -2036,7 +2044,7 @@ function renderDetails() {
       ${more('Show less')}`);
   } else {
     const t = state.trips.get(sel.id);
-    if (!t) { setCard(el, `<div class="sign"><div class="name"><h3>This train has left the live feed</h3>${close}</div></div>`); return; }
+    if (!t || noSignal()) { setCard(el, `<div class="sign"><div class="name"><h3>${noSignal() ? 'No signal' : 'This train has left the live feed'}</h3>${close}</div></div>`); return; }
     const stale = t.vehicle?.ts && state.feedTime - t.vehicle.ts > 90;
     const next = t.stus[0];
     const dir = (next && net.stations.get(next.parent)?.dirLabel?.[t.dir]) || '';
@@ -2081,7 +2089,7 @@ function renderBoard() {
   const sel = state.selected;
   if (sel?.kind === 'train') {
     const t = state.trips.get(sel.id);
-    if (!t) { board.hidden = true; return; }
+    if (!t || noSignal()) { board.hidden = true; return; }
     const now = Date.now() / 1000, next = t.stus[0];
     board.innerHTML = `<div class="bhead brow">${bullet(t.route, 'sm')}<span class="bdest">to ${esc(destName(t))}</span></div>
       <div class="bwhere">${trainWhere(t)}</div>
@@ -2089,7 +2097,7 @@ function renderBoard() {
     board.hidden = false;
     return;
   }
-  if (sel?.kind !== 'station') { board.hidden = true; return; }
+  if (sel?.kind !== 'station' || noSignal()) { board.hidden = true; return; }
   const st = complexOf(sel.id);
   const now = Date.now() / 1000;
   const arr = stationArrivals(sel.id, now, 30 * 60);
@@ -2931,10 +2939,7 @@ addEventListener('keydown', (e) => {
 // ---------- data refresh ----------
 function renderLiveStatus() {
   if (!state.newest) return;
-  if (state.noSignal) {
-    setStatus(`No signal · ${state.moving} trains estimated · ${freshText().replace('updated ', '')}`, 'live stale');
-    return;
-  }
+  if (noSignal()) { setStatus('No signal · map only', 'stale'); return; }
   const errs = state.feedErrors.length ? ` · ${state.feedErrors.length} feed(s) failed` : '';
   const stale = isStale();
   setStatus(`${state.moving} trains running · ${freshText()}${stale ? ' · may not be real time' : ''}${errs}`,
@@ -2958,9 +2963,9 @@ async function refreshLive() {
   } catch (err) {
     liveGap = LIVE_REFRESH_MS;
     console.error(err);
-    state.noSignal = true; // the trains keep driving on their predicted times
-    if (state.newest) renderLiveStatus();
-    else setStatus('No live trains yet: weak signal, trying again…', 'error');
+    state.unreachable = !err.http; // (an answer with an error in it is not a lost signal)
+    if (state.newest) { renderLiveStatus(); renderDetails(); renderBoard(); }
+    else setStatus(state.unreachable ? 'No signal · map only' : 'Live trains unavailable, trying again…', state.unreachable ? 'stale' : 'error');
     return;
   } finally {
     liveBusy = false;
@@ -2968,7 +2973,7 @@ async function refreshLive() {
     clearTimeout(liveTimer);
     liveTimer = setTimeout(runRefreshes, Math.max(0, t0 + liveGap - Date.now()) + 5);
   }
-  state.noSignal = false;
+  state.unreachable = false;
   if (live.alerts) applyAlerts(live.alerts);
   if (live.trips) applyTrips(live.trips);
   else renderLiveStatus(); // the data age in the status line still moves on
@@ -3178,11 +3183,6 @@ async function start() {
   setStatus('Connecting to MTA feeds…');
   refreshOutages();
   await persist(() => initProtos(), { onRetry: () => setStatus('Weak signal, still loading the trains…', 'error') });
-  try { // the last trains this phone saw, until the live ones are in
-    const saved = await fetchSaved();
-    if (saved?.alerts) applyAlerts(saved.alerts);
-    if (saved?.trips) { state.noSignal = !navigator.onLine; applyTrips(saved.trips); }
-  } catch (err) { console.warn('saved trains not used', err); }
   refreshEvery(refreshOutages, OUTAGE_REFRESH_MS);
   refreshEvery(refreshLive, () => liveGap, () => (rideAlertsPending() ? HIDDEN_RIDE_REFRESH_MS : 0)); // first, so the gap counts from this fetch
   setInterval(runRefreshes, 1000);
