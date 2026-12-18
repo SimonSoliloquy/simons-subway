@@ -138,35 +138,6 @@ h3 { margin: 0; font-size: 16px; }
 .inline-bullet { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; font-weight: 700; vertical-align: -3px; margin: 0 1px; }
 .muted { color: var(--muted); }
 
-#labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
-.label {
-  position: absolute; left: 0; top: 0; white-space: nowrap; color: #111;
-  /* as on the official map: names in bold Helvetica, the lines that stop there under them in small type */
-  text-shadow: 0 0 2px var(--land), 0 0 3px var(--land), 0 0 5px var(--land); will-change: transform;
-}
-.label .nm { display: block; font-size: 12px; font-weight: 700; line-height: 13px; }
-.label .rt { display: block; font-size: 10px; font-weight: 700; line-height: 12px; letter-spacing: .2px; }
-.leader { position: absolute; left: 0; top: 0; height: 1px; background: #111; transform-origin: 0 50%; pointer-events: none; }
-.label .rt .isa { width: 10px; height: 10px; vertical-align: -1px; }
-.label.dim { color: #8a8c8e; }
-.label.minor { font-size: 10px; font-weight: 400; }
-/* accessible-stations map: accessible station names boxed, as on the MTA map */
-.label.acc { background: #fff; border: 1px solid #111; padding: 1px 4px; text-shadow: none; display: flex; align-items: center; gap: 3px; }
-.label .isa { width: 12px; height: 12px; }
-/* the map's place names: neighbourhoods in blue bold condensed capitals, parks in serif capitals,
-   water in blue serif italic */
-.label.place { text-align: center; line-height: 1.05; text-shadow: none; pointer-events: none; transform-origin: 50% 50%; }
-.label.place.hood { font-size: 10px; font-weight: 700; color: #3d86c6; font-stretch: condensed; letter-spacing: .02em; }
-.label.place.park { font-size: 10px; font-family: "Times New Roman", Times, serif; color: #4a7fbd; }
-.label.small .nm { font-size: 10px; line-height: 11px; }
-.label.small .rt { font-size: 8px; line-height: 10px; }
-.label.tiny .nm { font-size: 8.5px; line-height: 9.5px; }
-.label.tiny .rt { font-size: 7px; line-height: 8.5px; }
-.label.tiny .rt .isa { width: 8px; height: 8px; }
-.label.place.water { font-size: 14px; font-family: "Times New Roman", Times, serif; font-style: italic; color: #4a7fbd; }
-.label.borough {
-  font-size: 26px; font-weight: 700; color: #939597; text-shadow: none; letter-spacing: -0.01em;
-}
 #tooltip {
   position: fixed; z-index: 3; pointer-events: none; background: #fff; border-top: 4px solid #111;
   border-radius: 0; padding: 6px 9px; font-size: 12px; max-width: 260px; box-shadow: 0 4px 14px rgba(0,0,0,.15);

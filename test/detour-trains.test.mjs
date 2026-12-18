@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { loadNetwork, matchPattern, placeTrip } from '../src/network.js';
 
 const pub = new URL('../public/', import.meta.url);
-globalThis.fetch = async (url) => ({ json: async () => JSON.parse(readFileSync(new URL(url.replace(/^\//, ''), pub), 'utf8')) });
+globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => JSON.parse(readFileSync(new URL(url.replace(/^\//, ''), pub), 'utf8')) });
 const net = await loadNetwork();
 
 // every drawn centreline (day and late-night maps), each from its first stop to its last, as on the map

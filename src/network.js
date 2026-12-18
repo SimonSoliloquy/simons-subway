@@ -1,5 +1,6 @@
 // Static network model built from public/data/subway.json, plus the logic that places
 // a live GTFS-realtime trip on the track geometry.
+import { getJson, persist } from './offline.js';
 
 // ---------- schematic distortion ----------
 // The MTA map is not to scale: dense Manhattan and Downtown Brooklyn are drawn larger and the
@@ -498,17 +499,19 @@ function snapOnto(pts, i0, i1, target, pats) {
   }
 }
 
-export async function loadNetwork() {
+/** onRetry(err, n): called each time the files could not be loaded and will be tried again. */
+export async function loadNetwork(onRetry) {
   const base = import.meta.env?.BASE_URL ?? '/';
+  const file = (name, optional) => persist(() => getJson(base + 'data/' + name, { optional }), { onRetry });
   const [net, ground, mapLabels, warpData, mapLines, mapGround] = await Promise.all([
-    fetch(base + 'data/subway.json').then((r) => r.json()),
-    fetch(base + 'data/ground.json').then((r) => r.json()),
+    file('subway.json'),
+    file('ground.json'),
     // station symbols and name placement copied from the MTA's official map (scripts/build_map_labels.py)
-    fetch(base + 'data/maplabels.json').then((r) => r.json()).catch(() => null),
-    fetch(base + 'data/warp.json').then((r) => r.json()).catch(() => null),
-    fetch(base + 'data/maplines.json').then((r) => r.json()).catch(() => null),
+    file('maplabels.json', true),
+    file('warp.json', true),
+    file('maplines.json', true),
     // the official map's own land, water, parks and place names, already in world km (scripts/build_warp.py)
-    fetch(base + 'data/mapground.json').then((r) => r.json()).catch(() => null),
+    file('mapground.json', true),
   ]);
   setWarp(warpData);
   if (WARP) {

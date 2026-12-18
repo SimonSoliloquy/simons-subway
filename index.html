@@ -5,10 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Simon's Subway</title>
   <link rel="stylesheet" href="/src/style.css" />
+  <script>
+    // the page's own code did not arrive (weak signal in the subway): say so, and try again
+    addEventListener('error', function (e) {
+      if (!e.target || !/^(SCRIPT|LINK)$/.test(e.target.tagName)) return;
+      var s = document.getElementById('status-text');
+      if (s) s.textContent = 'Weak signal, trying again\u2026';
+      setTimeout(function () { location.reload(); }, 5000);
+    }, true);
+  </script>
 </head>
 <body>
   <canvas id="scene"></canvas>
-  <div id="labels"></div>
   <div id="tooltip" hidden></div>
   <div id="board" hidden></div>
 

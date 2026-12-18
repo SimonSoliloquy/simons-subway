@@ -5,10 +5,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadNetwork, placeTrip, pointAt, offsetFlat, shapeSign, mapScale, MAX_MAG } from './network.js';
 import { TrainRenderer, TokenRenderer, TOKEN_ASPECT, consistOf } from './trains.js';
 import { createBudget } from './budget.js';
-import { initProtos, fetchLive, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
+import { initProtos, fetchLive, fetchSaved, fetchOutages, routeStatus, TRIP_FEED_NAMES } from './realtime.js';
 import { planLiveGap } from './feed-bundle.js';
 import * as native from './native.js';
 import { createTwoFinger } from './gestures.js';
+import { keepUpToDate, persist, savedView } from './offline.js';
+import { LabelLayer } from './label-layer.js';
+import { besideSymbol, printedGap, textAngle } from './label-place.js';
 
 // Trips and alerts come in one request, with only the feeds that changed, while the map is on
 // screen: just after each MTA publish (every 10 s, refreshLive), so the map is 1-2 s behind the MTA
@@ -84,7 +87,22 @@ const state = {
 
 // ---------- renderer / scene ----------
 const canvas = $('#scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = (() => {
+  try { return new THREE.WebGLRenderer({ canvas, antialias: true }); } catch (err) {
+    $('#status-text').textContent = 'This browser cannot draw the 3D map (WebGL is off or not supported)';
+    throw err;
+  }
+})();
+// iOS drops the drawing of a page left in the background; if it does not give it back, start afresh
+// rather than show an empty map
+canvas.addEventListener('webglcontextlost', () => {
+  const check = () => setTimeout(() => {
+    if (!renderer.getContext().isContextLost()) return;
+    if (document.visibilityState === 'visible') location.reload();
+    else document.addEventListener('visibilitychange', check, { once: true });
+  }, 3000);
+  check();
+});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.NoToneMapping;
@@ -1103,29 +1121,30 @@ function layoutLines() {
 
 // labels: major stations always; in the accessible map, every accessible station too
 const labelEls = [];
+let labelLayer, labelsDirty = true; // the names are drawn with the map itself (src/label-layer.js)
+const LABEL_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 function buildLabels() {
-  const host = $('#labels');
+  labelLayer = new LabelLayer(renderer);
   const add = (item) => {
-    const el = document.createElement('div');
-    el.className = item.borough ? 'label borough' : item.place ? 'label place ' + item.place.kind : 'label';
-    if (item.borough) el.textContent = item.borough.name;
-    if (item.place) { el.innerHTML = item.place.lines.map(esc).join('<br>'); el.style.fontSize = item.px + 'px'; }
-    el.style.display = 'none';
-    host.appendChild(el);
-    labelEls.push({ el, shown: false, ...item });
+    labelEls.push({ shown: false, ...item });
   };
 
+  const addBorough = (borough) => {
+    const g = document.createElement('canvas').getContext('2d');
+    g.font = `700 26px ${LABEL_FONT}`;
+    add({ borough, w: g.measureText(borough.name).width + 2, h: 30 });
+  };
   // the borough names first, as on the map at any size (station names keep clear of them)
   if (net.mapGround) {
-    for (const p of net.mapGround.places) if (p.kind === 'borough') add({ borough: { name: p.lines.join(' '), pos: p.pos } });
-  } else for (const b of net.ground.labels) if (b.name !== 'Staten Island') add({ borough: b });
+    for (const p of net.mapGround.places) if (p.kind === 'borough') addBorough({ name: p.lines.join(' '), pos: p.pos });
+  } else for (const b of net.ground.labels) if (b.name !== 'Staten Island') addBorough(b);
   // One label per station complex (Union Sq's three platforms would otherwise be labelled three
   // times), for every station. Major stations show from further out; the rest appear as you
   // zoom in. Busier stations are placed first and a label that would overlap one already
   // placed is left out until there is room.
   const major = (st) => st.routes.length >= 4 || /Terminal|Coney Island|Jamaica Center|Flushing|Inwood|Van Cortlandt/.test(st.name);
   const ctx = document.createElement('canvas').getContext('2d');
-  const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+  const FONT = LABEL_FONT;
   // within a transfer complex each differently named station gets its own label beside its own
   // symbols (Chambers St, Park Place, World Trade Center, Cortlandt St), as on the MTA map
   const all = [];
@@ -1183,14 +1202,58 @@ const nameLines = (name) => name.length > 13 && name.includes('-') ? [name.slice
 // in the map's order: letters A to Z, then numbers
 const labelRoutes = (st) => [...new Set(routesOf(st).filter((r) => !/X$/.test(r)).map((r) => net.routes[r]?.short || r))]
   .sort((a, b) => (/\d/.test(a) - /\d/.test(b)) || a.localeCompare(b, 'en', { numeric: true })).join('·');
-function applyLabelModes() {
-  for (const l of labelEls) {
-    if (!l.st) continue;
-    const a = adaOf(l.st);
-    // the map's dash between the two parts of a name ("Times Sq–42 St")
-    l.el.innerHTML = `<span class="nm">${l.lines.map((t) => esc(t.replace(/-/g, '–'))).join('<br>')}</span><span class="rt">${esc(labelRoutes(l.st))}${a ? ' ' + isa(a) : ''}</span>`;
-    l.el.classList.toggle('dim', (state.ada && !a) || !routesOf(l.st).length);
-  }
+function applyLabelModes() { labelsDirty = true; } // the lines listed, the colours or the symbols change: drawn again
+// the name's box at 12 px type, and how to draw it
+function stationLabel(l) {
+  const a = adaOf(l.st), dim = (state.ada && !a) || !routesOf(l.st).length;
+  // the map's dash between the two parts of a name ("Times Sq–42 St")
+  const names = l.lines.map((t) => t.replace(/-/g, '–')), routes = labelRoutes(l.st);
+  const align = l.rec?.align || (l.rec?.ux < -0.35 ? 'right' : 'left');
+  return { key: l, w: l.w, h: l.h, draw(g) {
+    const at = (w) => (align === 'right' ? l.w - 2 - w : align === 'center' ? (l.w - w) / 2 : 2);
+    g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = 3.5;
+    g.strokeStyle = cssHex((state.night ? PALETTE.night : PALETTE.day).land); g.fillStyle = dim ? '#8a8c8e' : '#111';
+    // every outline first, so no line's outline cuts into the line above it
+    for (const pass of ['strokeText', 'fillText']) {
+      g.font = `700 12px ${LABEL_FONT}`;
+      names.forEach((t, i) => g[pass](t, at(g.measureText(t).width), i * 13 + 10.5));
+      g.font = `700 10px ${LABEL_FONT}`;
+      const rw = g.measureText(routes).width, x = at(rw + (a ? 13 : 0)), y = names.length * 13 + 9;
+      g[pass](routes, x, y);
+      if (a && pass === 'fillText') drawIsa(g, x + rw + 3, y - 8.5, 10, a);
+    }
+  } };
+}
+const ISA_PATHS = typeof Path2D === 'function' ? [new Path2D('M7.7 5.6v3.6h3.2l1.5 3.2'), new Path2D('M6.2 7.6a3.3 3.3 0 1 0 4.5 4')] : [];
+/** The accessibility symbol, as isa() draws it in the panels. */
+function drawIsa(g, x, y, size, a) {
+  const blue = cssHex(C.adaBlue), ink = a === 2 ? blue : '#fff';
+  g.save();
+  g.translate(x, y); g.scale(size / 16, size / 16);
+  g.fillStyle = a === 2 ? '#fff' : blue; g.strokeStyle = blue; g.lineWidth = 1.5;
+  g.beginPath(); g.rect(0.75, 0.75, 14.5, 14.5); g.fill(); g.stroke();
+  g.fillStyle = ink; g.beginPath(); g.arc(8.4, 3.3, 1.35, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = ink; g.lineWidth = 1.4; g.lineCap = 'round';
+  for (const p of ISA_PATHS) g.stroke(p);
+  g.restore();
+}
+const PLACE_STYLE = {
+  hood: (px) => ['#3d86c6', `700 ${px}px ${LABEL_FONT}`],
+  park: (px) => ['#4a7fbd', `${px}px "Times New Roman", Times, serif`],
+  water: (px) => ['#4a7fbd', `italic ${px}px "Times New Roman", Times, serif`],
+};
+function drawLabels() {
+  labelsDirty = false;
+  const centred = (l, color, font, lines, lh) => ({ key: l, w: l.w, h: l.h, draw(g) {
+    g.fillStyle = color; g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle';
+    lines.forEach((t, i) => g.fillText(t, l.w / 2, l.h / 2 + (i - (lines.length - 1) / 2) * lh));
+  } });
+  labelLayer.build(labelEls.map((l) => {
+    if (l.st) return stationLabel(l);
+    if (l.borough) return centred(l, '#939597', `700 26px ${LABEL_FONT}`, [l.borough.name], 30);
+    const [color, font] = PLACE_STYLE[l.place.kind](l.px);
+    return centred(l, color, font, l.place.lines, l.px * 1.05);
+  }));
 }
 // the map's place names: px size from the map's points (station names 6.9 pt = 12 px), and how far
 // out each kind shows (km per pixel): water names from city scale, neighbourhoods and parks closer in
@@ -1216,32 +1279,38 @@ function placeLabel(l) {
   for (const [dx, dy] of dotScreen) if (dx > x0 - 3 && dx < x1 + 3 && dy > y0 - 3 && dy < y1 + 3) { showLabel(l, false); return; }
   placedLabels.push([x0, y0, x1, y1]);
   showLabel(l, true);
-  l.el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -50%) rotate(${ang.toFixed(3)}rad)`;
+  labelLayer.put(l, sx, sy, 1, ang);
 }
 const _v = new THREE.Vector3();
 function showLabel(l, on) {
-  if (l.shown !== on) { l.shown = on; l.el.style.display = on ? '' : 'none'; if (!on && l.leader) l.leader.style.display = 'none'; }
+  l.shown = on;
 }
 const placedLabels = [], _lb = new THREE.Vector3(), _lb2 = new THREE.Vector3(), _mc = new THREE.Vector3(), _md = new THREE.Vector3();
-const dotScreen = [], drawnAt = new Map();
+const dotScreen = [], drawnAt = new Map(), nodesAt = new Map();
 function updateLabels() {
   const show = state.showLabels;
+  if (labelsDirty) drawLabels();
+  labelLayer.begin();
+  camera.updateMatrixWorld(); // this frame's camera: the renderer only updates it after the names are placed
+  const bearing = controls.getAzimuthalAngle();
   placedLabels.length = 0;
   // where every station symbol is on screen, so names keep off other stations' symbols
   dotScreen.length = 0;
-  drawnAt.clear();
+  drawnAt.clear(); nodesAt.clear();
   if (show) for (const n of nodeList) {
     // where each station's symbol is actually drawn (shifted onto its line's slot, or into an oval)
     const d = drawnAt.get(n.st.id) || [0, 0, 0, 0];
     d[0] += n.x; d[1] += n.y; d[2] += n.z; d[3]++;
     drawnAt.set(n.st.id, d);
+    if (!nodesAt.has(n.st.id)) nodesAt.set(n.st.id, []);
+    nodesAt.get(n.st.id).push(n);
     _lb.set(n.x, n.y, n.z).project(camera);
     if (_lb.z < 1 && Math.abs(_lb.x) < 1.2 && Math.abs(_lb.y) < 1.2) dotScreen.push([((_lb.x + 1) / 2) * innerWidth, ((1 - _lb.y) / 2) * innerHeight, n.st.id]);
   }
   // start the text clear of the station symbol, whatever size it is at this zoom
   const gap = Math.min(22, (tubeRadius.value * 1.7) / (state.wpp || 1)) + 4;
   for (const l of labelEls) {
-    const { el, st, borough } = l;
+    const { st, borough } = l;
     if (!show) { showLabel(l, false); continue; }
     if (l.place) { placeLabel(l); continue; }
     if (borough) _v.set(borough.pos[0], 0, borough.pos[1]);
@@ -1259,7 +1328,7 @@ function updateLabels() {
     let sx = ((_v.x + 1) / 2) * innerWidth; const sy = ((1 - _v.y) / 2) * innerHeight;
     if (borough) {
       // over open ground only, as printed: not over station names or symbols
-      const bw = l.bw || (l.bw = el.offsetWidth || borough.name.length * 15), bh = 30;
+      const bw = l.w, bh = l.h;
       // kept whole on screen (it is a name for the whole borough: nudged in from the edge)
       sx = Math.min(Math.max(sx, bw / 2 + 4), innerWidth - bw / 2 - 4);
       const x0 = sx - bw / 2, y0 = sy - bh / 2, x1 = x0 + bw, y1 = y0 + bh;
@@ -1269,8 +1338,7 @@ function updateLabels() {
       if ((dots > 3 && (state.wpp || 0) < 0.04) || placedLabels.some((q) => x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1])) { showLabel(l, false); continue; }
       placedLabels.push([x0, y0, x1, y1]);
       showLabel(l, true);
-      el.style.opacity = alpha;
-      el.style.transform = `translate(${sx}px, ${sy}px) translate(-50%, -50%)`;
+      labelLayer.put(l, sx, sy, 1, 0, alpha);
       continue;
     }
     // Where the official map puts the name: the same direction from the station (turning with the
@@ -1279,24 +1347,30 @@ function updateLabels() {
     const rec = l.rec, a = l.anchor;
     // As printed (Simon, 2026-12-12: names "way too far from the dots and way too big"): the
     // map's own name block, at its place and its size, growing and shrinking with the map like
-    // the map itself; only beyond legible sizes (under 7 px, over 15 px) is the size held, and
-    // the block's offset from its symbol scaled with it, so it stays beside its symbol.
+    // the map itself; only beyond legible sizes (under 7 px, over 15 px) is the size held. Turned or
+    // tilted, it keeps its printed side and gap (src/label-place.js).
     if (net.mapGround && rec?.cX !== undefined) {
-      const c = pdfWorld(rec.cX, rec.cY), d0 = pdfWorld(rec.X, rec.Y), y0 = (st.members ? complexTop(st) : stationTop(st)) + 0.08;
-      _mc.set(c[0], y0, c[1]).project(camera); _md.set(d0[0], y0, d0[1]).project(camera);
+      const c = pdfWorld(rec.cX, rec.cY), d0 = pdfWorld(rec.X, rec.Y);
+      // from the symbol as drawn (the one nearest the printed dot), at its own height
+      let n = null, nd = Infinity;
+      for (const q of nodesAt.get(a.id) || []) { const e = Math.hypot(q.x - d0[0], q.z - d0[1]); if (e < nd) { nd = e; n = q; } }
+      _md.set(n ? n.x : d0[0], n ? n.y : stationTop(a), n ? n.z : d0[1]);
+      // the map's scale at this station, not at the middle of the view: tilted, they differ many times over
+      const depth = -_mc.copy(_md).applyMatrix4(camera.matrixWorldInverse).z;
+      if (depth <= camera.near) { l.why = 'view'; showLabel(l, false); continue; }
+      const pxPerKm = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth);
+      // the way the name lies from its symbol, on the ground and then on screen
+      let wx = c[0] - d0[0], wz = c[1] - d0[1];
+      const wl = Math.hypot(wx, wz), step = 4 / pxPerKm;
+      if (wl > 1e-6) { wx /= wl; wz /= wl; } else { wx = 1; wz = 0; }
+      _mc.set(_md.x + wx * step, _md.y, _md.z + wz * step).project(camera); _md.project(camera);
       const dxs = ((_md.x + 1) / 2) * innerWidth, dys = ((1 - _md.y) / 2) * innerHeight;
-      const cxs = ((_mc.x + 1) / 2) * innerWidth, cys = ((1 - _mc.y) / 2) * innerHeight;
-      const fontPx = (6.91 * MAP_KM_PER_PT) / (state.wpp || 1), f = Math.min(15, Math.max(7, fontPx)), k = f / fontPx;
-      let cx = dxs + (cxs - dxs) * k, cy = dys + (cys - dys) * k;
-      const sc = f / 12, w = l.w * sc, h = l.h * sc;
-      // never on its own symbol: at least clear of the dot by a little (the printed place is read
-      // from the type's average widths, which runs tight)
-      const clear = (tubeRadius.value * 1.7) / (state.wpp || 1) + 2;
-      if (!rec.ang) {
-        if (rec.side === 'left') cx = Math.min(cx, dxs - clear - w / 2);
-        else if (rec.side === 'right') cx = Math.max(cx, dxs + clear + w / 2);
-        else if (cy < dys) cy = Math.min(cy, dys - clear - h / 2); else cy = Math.max(cy, dys + clear + h / 2);
-      }
+      let ux = ((_mc.x + 1) / 2) * innerWidth - dxs, uy = ((1 - _mc.y) / 2) * innerHeight - dys;
+      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+      const f = Math.min(15, Math.max(7, 6.91 * MAP_KM_PER_PT * pxPerKm)), sc = f / 12, w = l.w * sc, h = l.h * sc;
+      const gap = printedGap(rec.cX - rec.X, rec.cY - rec.Y, (l.w * 6.91) / 12, (l.h * 6.91) / 12) * MAP_KM_PER_PT * pxPerKm;
+      const turn = rec.ang ? textAngle(rec.ang, bearing) : 0;
+      const [cx, cy] = besideSymbol({ ax: dxs, ay: dys, ux, uy, w, h, gap, clear: tubeRadius.value * 1.7 * pxPerKm + 2, turn });
       const bx0 = cx - w / 2, by0 = cy - h / 2;
       // (our type sets a little wider than the map's: a name that would meet another gives way to
       // the busier one; a slight touch is allowed)
@@ -1304,13 +1378,9 @@ function updateLabels() {
       if (placedLabels.some((q) => bx0 + ix < q[2] && bx0 + w - ix > q[0] && by0 + iy < q[3] && by0 + h - iy > q[1])) { l.why = 'overlap'; showLabel(l, false); continue; }
       if (bx0 + w < 0 || bx0 > innerWidth || by0 + h < 0 || by0 > innerHeight) { l.why = 'view'; showLabel(l, false); continue; }
       placedLabels.push([bx0, by0, bx0 + w, by0 + h]);
-      const align = rec.align || 'left';
-      if (l.align !== align) { l.align = align; el.style.textAlign = align; el.style.transformOrigin = '0 0'; }
-      if (l.size) { l.size = ''; el.classList.remove('small', 'tiny'); }
       showLabel(l, true);
-      el.style.opacity = 1;
-      el.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) rotate(${-(rec.ang || 0)}deg) scale(${sc.toFixed(3)}) translate(-50%, -50%)`;
-      if (l.leader) l.leader.style.display = 'none';
+      l.box = [bx0, by0, bx0 + w, by0 + h];
+      labelLayer.put(l, cx, cy, sc, turn);
       continue;
     }
     // from the symbol as drawn, not the station's own point
@@ -1324,7 +1394,7 @@ function updateLabels() {
     let ux = ((_lb2.x + 1) / 2) * innerWidth - ax, uy = ((1 - _lb2.y) / 2) * innerHeight - ay;
     const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
     const dotPx = gap - 4;
-    let x0, y0, x1, y1, nx, ny, ok = false;
+    let x0, y0, x1, y1, nx, ny, ok = false, size = 1;
     // the name at its size, or a size smaller when that does not fit (more names, as on the map)
     // (zoomed far out the map's names are small: the whole city on a phone takes the smaller sizes)
     const far = (state.wpp || 0) > 0.045;
@@ -1363,33 +1433,30 @@ function updateLabels() {
       l.why = ''; ux = vx; uy = vy; ok = true; break;
     }
     if (ok) {
-      const size = k < 0.75 ? 'tiny' : k < 1 ? 'small' : '';
-      if (l.size !== size) { l.size = size; el.classList.toggle('small', size === 'small'); el.classList.toggle('tiny', size === 'tiny'); }
+      size = k;
       break;
     }
     }
     if (!ok) { showLabel(l, false); continue; }
     placedLabels.push([x0, y0, x1, y1]);
-    // lined up toward its station, as on the map
-    const align = ux < -0.35 ? 'right' : ux > 0.35 ? 'left' : 'center';
-    if (l.align !== align) { l.align = align; el.style.textAlign = align; }
     showLabel(l, true);
-    el.style.opacity = alpha;
-    el.style.transform = `translate(${x0.toFixed(1)}px, ${y0.toFixed(1)}px)`;
+    l.box = [x0, y0, x1, y1];
+    labelLayer.put(l, (x0 + x1) / 2, (y0 + y1) / 2, size);
     // a name the map sets well away from its symbol is joined to it by a thin line, as on the map
     if (rec?.gap > 0) {
-      if (!l.leader) { l.leader = document.createElement('div'); l.leader.className = 'leader'; el.parentNode.appendChild(l.leader); }
-      const sx2 = ax + ux * (dotPx + 1), sy2 = ay + uy * (dotPx + 1), len = Math.max(0, Math.hypot(nx - sx2, ny - sy2) - 2);
-      l.leader.style.display = len > 4 ? '' : 'none';
-      l.leader.style.width = len.toFixed(1) + 'px';
-      l.leader.style.transform = `translate(${sx2.toFixed(1)}px, ${sy2.toFixed(1)}px) rotate(${Math.atan2(ny - sy2, nx - sx2)}rad)`;
+      const sx2 = ax + ux * (dotPx + 1), sy2 = ay + uy * (dotPx + 1);
+      if (Math.hypot(nx - sx2, ny - sy2) > 6) labelLayer.line(sx2, sy2, nx, ny);
     }
   }
 }
 
 // ---------- trains ----------
 let trainRenderer, trainTokens;
-const TOKEN_UNTIL_PX = 20; // px; at 12 the 3D cars were thin silver slivers on the lines
+// The 3D cars start when a real 150 m car would be this long on screen. From 5 px when the map is
+// tilted (about 4x further out than the old 20 px; Simon, 2026-12-18: "need to start rendered in 3d
+// from further out"). Straight down a far-off car is only a thin outline on its line, so there the
+// dots stay until 14 px.
+const CARS_FROM_PX = { tilted: 5, flat: 14 }, TILTED = THREE.MathUtils.degToRad(25);
 const trainView = new Map();   // trip id -> {x,z,h,y,s,speed,shape,pos}
 let drawnTrains = [];          // {id, head, tail} of each train drawn this frame (for picking)
 const revealIndex = new Map(); // route -> position in the legend, for the line-by-line reveal
@@ -1593,9 +1660,9 @@ function updateTrains(dt) {
   trainRenderer.begin();
   trainTokens.begin();
   // zoomed out, trains are the map's route bullets (dots); closer in, the 3D cars. Simon, 2026-12-14:
-  // "make the trains 3d again", then "I want the dots when you're zoomed out". The switch is when a
-  // real 150 m car would be TOKEN_UNTIL_PX long on screen.
-  const tokens = 0.15 / (state.wpp || 1) < TOKEN_UNTIL_PX;
+  // "make the trains 3d again", then "I want the dots when you're zoomed out".
+  const tilt = Math.min(1, controls.getPolarAngle() / TILTED);
+  const tokens = 0.15 / (state.wpp || 1) < CARS_FROM_PX.flat + (CARS_FROM_PX.tilted - CARS_FROM_PX.flat) * tilt;
   // a little wider than the line, and never under 8 px
   const tokW = Math.max(r * 2 * 1.2, state.wpp * 5.5);
   for (const trip of state.trips.values()) {
@@ -2434,7 +2501,6 @@ async function enableAlerts() {
   if (!('Notification' in window)) return;
   try {
     if (Notification.permission === 'default') await Notification.requestPermission();
-    if (Notification.permission === 'granted' && 'serviceWorker' in navigator) await navigator.serviceWorker.register('/sw.js');
   } catch (err) { console.warn('notifications unavailable', err); }
   updateRide();
 }
@@ -2865,6 +2931,10 @@ addEventListener('keydown', (e) => {
 // ---------- data refresh ----------
 function renderLiveStatus() {
   if (!state.newest) return;
+  if (state.noSignal) {
+    setStatus(`${state.moving} trains, estimated · ${freshText()} · no signal, trying again`, 'live stale');
+    return;
+  }
   const errs = state.feedErrors.length ? ` · ${state.feedErrors.length} feed(s) failed` : '';
   const stale = isStale();
   setStatus(`${state.moving} trains running · ${freshText()}${stale ? ' · may not be real time' : ''}${errs}`,
@@ -2876,8 +2946,10 @@ function renderLiveStatus() {
 // Feeds that have not changed are not decoded again, and when no trip feed changed there is
 // nothing to redraw (the trains keep driving on the last data).
 let liveGap = LIVE_REFRESH_MS; // ms from the start of the last fetch to the next one
-let liveTimer = 0;
+let liveTimer = 0, liveBusy = false;
 async function refreshLive() {
+  if (liveBusy) return; // one at a time: on a weak signal they would only hold each other up
+  liveBusy = true;
   const t0 = Date.now();
   let live;
   try {
@@ -2886,13 +2958,17 @@ async function refreshLive() {
   } catch (err) {
     liveGap = LIVE_REFRESH_MS;
     console.error(err);
-    setStatus('Realtime feeds unavailable: ' + err.message, 'error');
+    state.noSignal = true; // the trains keep driving on their predicted times
+    if (state.newest) renderLiveStatus();
+    else setStatus('No live trains yet: weak signal, trying again…', 'error');
     return;
   } finally {
+    liveBusy = false;
     // the 1 s refresh tick is too coarse for this: wake exactly when the next fetch is due
     clearTimeout(liveTimer);
     liveTimer = setTimeout(runRefreshes, Math.max(0, t0 + liveGap - Date.now()) + 5);
   }
+  state.noSignal = false;
   if (live.alerts) applyAlerts(live.alerts);
   if (live.trips) applyTrips(live.trips);
   else renderLiveStatus(); // the data age in the status line still moves on
@@ -3019,6 +3095,11 @@ function updateZoom() {
 
 // ---------- main loop ----------
 const clock = new THREE.Clock();
+/** The map, then its names over it, in one picture. */
+function draw() {
+  renderer.render(scene, camera);
+  labelLayer.render(innerWidth, innerHeight);
+}
 function frame() {
   const dt = Math.min(0.1, clock.getDelta());
   updateFlight();
@@ -3041,7 +3122,7 @@ function frame() {
   updateMarker();
   positionBoard();
   animateRide();
-  renderer.render(scene, camera);
+  draw();
   requestAnimationFrame(frame);
 }
 // text that ticks: countdowns and data age, once a second (also runs while rAF is paused)
@@ -3053,7 +3134,8 @@ function tick() {
 }
 
 async function start() {
-  net = await loadNetwork();
+  const weak = () => setStatus('Weak signal, still loading the map…', 'error');
+  net = await loadNetwork(weak);
   VMAX = 0.025 * MAX_MAG;
   for (const [color, ids] of Object.entries(MAP_COLORS)) {
     for (const id of ids) if (net.routes[id]) Object.assign(net.routes[id], { color, text: color === '#f8d64f' ? '#000000' : '#ffffff' });
@@ -3078,13 +3160,15 @@ async function start() {
   computeHome();
   controls.target.copy(HOME.target);
   camera.position.copy(HOME.pos);
-  controls.update();
   atHome = true;
+  const kept = savedView(); // reloaded itself for a new version: back to the same view
+  if (kept) { controls.target.fromArray(kept.target); camera.position.fromArray(kept.position); atHome = false; }
+  controls.update();
   if (import.meta.env.DEV) {
     window.__subway = {
       state, labels: labelEls, trainView, ridesApi, get trains() { return trainRenderer; }, get drawn() { return drawnTrains; }, get glows() { return glowPool; }, get crossings() { return crossings; }, camera, controls, net, select, setNight, setAda, goHome,
       lines: routeOffsetLines, nodes: nodeLists, links: linkLists, sideAt, slotOf, slotAt, trunkOf, tubeRadius, SLOT_W,
-      step(dt = 0.05) { updateFlight(); updateZoom(); updateTrains(dt); updateGlows(dt); updateRideGlow(dt); tuneDamping(); controls.update(); updateLabels(); updateMarker(); renderBoard(); positionBoard(); renderer.render(scene, camera); },
+      step(dt = 0.05) { updateFlight(); updateZoom(); updateTrains(dt); updateGlows(dt); updateRideGlow(dt); tuneDamping(); controls.update(); updateLabels(); updateMarker(); renderBoard(); positionBoard(); draw(); },
     };
   }
   const stationParam = new URLSearchParams(location.search).get('station');
@@ -3093,11 +3177,25 @@ async function start() {
   setInterval(tick, 1000);
   setStatus('Connecting to MTA feeds…');
   refreshOutages();
-  await initProtos();
+  await persist(() => initProtos(), { onRetry: () => setStatus('Weak signal, still loading the trains…', 'error') });
+  try { // the last trains this phone saw, until the live ones are in
+    const saved = await fetchSaved();
+    if (saved?.alerts) applyAlerts(saved.alerts);
+    if (saved?.trips) { state.noSignal = !navigator.onLine; applyTrips(saved.trips); }
+  } catch (err) { console.warn('saved trains not used', err); }
   refreshEvery(refreshOutages, OUTAGE_REFRESH_MS);
   refreshEvery(refreshLive, () => liveGap, () => (rideAlertsPending() ? HIDDEN_RIDE_REFRESH_MS : 0)); // first, so the gap counts from this fetch
-  await refreshLive();
   setInterval(runRefreshes, 1000);
   document.addEventListener('visibilitychange', runRefreshes);
+  // the signal is back, or the page was brought back from the browser's history: fetch at once
+  const now = () => { const r = refreshes.find((x) => x.fn === refreshLive); r.last = 0; runRefreshes(); };
+  addEventListener('online', now);
+  addEventListener('pageshow', (e) => { if (e.persisted) now(); });
+  await refreshLive();
+  if (!native.NATIVE && import.meta.env.PROD) keepUpToDate({
+    base: new URL(import.meta.env.BASE_URL, location.href).pathname,
+    busy: () => !!state.selected || document.activeElement === searchEl || menuEl.open || serviceEl.open,
+    view: () => ({ target: controls.target.toArray(), position: camera.position.toArray() }),
+  });
 }
 start().catch((err) => { console.error(err); setStatus('Failed to start: ' + err.message, 'error'); });
